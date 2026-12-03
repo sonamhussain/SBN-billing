@@ -75,6 +75,30 @@ jobs:
           git status -sb | head -1
           echo "HEAD $(git rev-parse HEAD)"
 
+      # The deepest nested chain keeps about 40-50 node processes alive at once, close to the runner's 16 GB. Trial 4
+      # (run 47120674727) lost the runner 15 minutes in, with no log saved. Extra swap absorbs the peak, and the runner's
+      # own processes are shielded from the kernel's OOM killer, so a shortage fails a test visibly instead of losing the
+      # whole job and its evidence.
+      - name: Runner guard (swap, OOM shield for the runner)
+        run: |
+          echo "CPUs $(nproc)"; free -m; df -h / /mnt 2>/dev/null || true
+          DIR=/mnt; mountpoint -q /mnt || DIR=/
+          FREE_GB=$(df -BG --output=avail "$DIR" | tail -1 | tr -dc '0-9')
+          SIZE_GB=$(( FREE_GB - 6 )); [ "$SIZE_GB" -gt 16 ] && SIZE_GB=16
+          if [ "$SIZE_GB" -ge 4 ]; then
+            sudo fallocate -l "${SIZE_GB}G" "$DIR/sbn-swap"
+            sudo chmod 600 "$DIR/sbn-swap"
+            sudo mkswap "$DIR/sbn-swap" > /dev/null
+            sudo swapon "$DIR/sbn-swap"
+            echo "Added ${SIZE_GB} GB of swap at $DIR/sbn-swap"
+          else
+            echo "Only ${FREE_GB} GB free on $DIR; no extra swap added"
+          fi
+          swapon --show
+          for p in $(pgrep -f 'Runner.Listener|Runner.Worker|hosted-compute-agent|provjobd' || true); do
+            echo -1000 | sudo tee "/proc/$p/oom_score_adj" > /dev/null && echo "OOM shield on $p $(tr '\0' ' ' < /proc/$p/cmdline | cut -c1-80)"
+          done
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24.19.0
@@ -128,9 +152,21 @@ jobs:
           git rev-parse HEAD > "$SBN_MEMO_DIR/head.txt"
           chmod +x "$GITHUB_WORKSPACE/ci-tools/tools/regression/shim/npm"
           export PATH="$GITHUB_WORKSPACE/ci-tools/tools/regression/shim:$PATH"
+          # Every 30 s: memory, swap, load, node processes and their total RSS, free disk (uploaded as resources.log).
+          ( while true; do
+              echo "$(date -u +%H:%M:%S) mem $(free -m | awk '/^Mem:/{print "used "$3" avail "$7" of "$2" MB"}') | swap $(free -m | awk '/^Swap:/{print "used "$3" of "$2" MB"}') | load $(cut -d' ' -f1-3 /proc/loadavg) | node $(pgrep -c -x node || true) procs $(ps -C node -o rss= | awk '{s+=$1} END{print int(s/1024)}') MB | disk $(df -h --output=avail / | tail -1 | tr -d ' ') free"
+              sleep 30
+            done ) >> "$RUNNER_TEMP/resources.log" 2>&1 &
+          MONITOR=$!
           set +e
           "$REAL_NPM" run "$SUITE" 2>&1 | tee "$RUNNER_TEMP/regression.log"
           echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          kill "$MONITOR"
+          awk '{for(i=1;i<=NF;i++) if($i=="avail"){a=$(i+1); if(min==""||a+0<min+0){min=a; line=$0}}} END{print "lowest available memory: " line}' "$RUNNER_TEMP/resources.log"
+
+      - name: Kernel out-of-memory record
+        if: always()
+        run: sudo dmesg -T | grep -iE 'out of memory|oom-kill|killed process' > "$RUNNER_TEMP/kernel-oom.log" || echo "no OOM events" > "$RUNNER_TEMP/kernel-oom.log"; cat "$RUNNER_TEMP/kernel-oom.log"
 
       - name: Summary
         if: always()
@@ -146,6 +182,8 @@ jobs:
             ${{ runner.temp }}/memo
             ${{ runner.temp }}/regression.log
             ${{ runner.temp }}/server.log
+            ${{ runner.temp }}/resources.log
+            ${{ runner.temp }}/kernel-oom.log
           retention-days: 90
 
       - name: Result

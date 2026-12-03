@@ -23,6 +23,11 @@ The equivalence of this method with the unmemoized chain was verified for A8.10 
   - on every pull request to `main` from this repository (the suite comes from `pr-suite.txt`; a module PR updates that file to its own suite).
 - **Runner:** Linux, Node 24.19.0, and Postgres 18.6 in Docker under the same container name, `sbn-billing-db-1`. The database is restored from the encrypted snapshot `ci-db.dump.enc`.
 - **Results:** a summary table on the run page (result, FAIL lines, memo counts, nested checkpoints) and an artifact with every log and the memo manifest, kept for 90 days.
+- **Runner memory:** the deepest nested chain keeps about 40–50 node processes alive at once, close to the runner's 16 GB. One trial lost the whole runner (and with it every log). The "Runner guard" step therefore:
+  - adds up to 16 GB of swap;
+  - shields the runner's own processes from the kernel's OOM killer, so a shortage fails a test visibly instead of losing the job.
+  
+  The artifact also has `resources.log` (memory, swap, load and node processes every 30 s) and `kernel-oom.log`.
 - **Secrets** (Settings → Secrets and variables → Actions). They are never committed and never uploaded:
   - `SBN_BACKEND_ENV`: the full content of `backend/.env`
   - `SBN_CI_SNAPSHOT_KEY`: the passphrase of `ci-db.dump.enc`
