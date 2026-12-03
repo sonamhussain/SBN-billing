@@ -619,7 +619,7 @@ history. The five suites are the only ones that assert A1's count: every later s
 | T07 | The original predicate alone still accepts Windows 27/28 and refuses 28/28, so the Linux term is the only new acceptance |
 | T08 | A real A1 run on the current machine is accepted by all five |
 | T09 | This section names every corrected check and the acceptance script |
-| T10 | The A4.5 → A1 chain runs, and all seven A4.5 regression checks (T68–T74) pass |
+| T10 | The A4.5 → A1 chain runs. T70–T74 (A4.2, A4.1, A3, A2 and the corrected A1) pass. T68 and T69 may fail only for A4.4's and A4.3's long-known later-phase items (A4.4 T06, T67, T73; A4.3 T06), exactly as in the accepted A8.10 runs |
 
 ### Proof
 

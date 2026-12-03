@@ -111,10 +111,22 @@ async function main() {
   const section = doc.split(/^## 5\. /m)[1] ?? ''
   check('T09', 'Record §5 names every corrected check', section.length > 0 && OWNERS.every(([, dir, id]) => section.includes(ownerPath(dir)) && section.includes(id)) && section.includes(SCRIPT), `${DOC} §5`)
 
+  // A4.5 run on today's main: T70–T74 (A4.2, A4.1, A3, A2 and the corrected A1) must PASS. T68 and T69 already fail in
+  // the accepted A8.10 runs, only for A4.4's and A4.3's long-known later-phase items (later phases' permissions and
+  // tables, documented by A4.6 onwards); they may fail here for exactly those ids and nothing else.
   const chain = run('npm run test:a4:diagnoses')
-  const regressionLines = chain.output.split(/\r?\n/).filter((l) => /^\[A4\.5\] T\d+ A[1-4](\.\d)? regression \.{3,} (PASS|FAIL)/.test(l))
-  const regressionFails = regressionLines.filter((l) => / \.{3,} FAIL/.test(l))
-  check('T10', 'A4.5 → A1 chain: every regression check PASS', regressionLines.length === 7 && regressionFails.length === 0, `${regressionLines.length} A4.5 regression checks, ${regressionFails.length} failing${regressionFails.length ? `: ${regressionFails.map((l) => l.slice(8, 60)).join('; ')}` : ''}`)
+  const lineOf = (id: string) => chain.output.split(/\r?\n/).find((l) => l.startsWith(`[A4.5] ${id} `)) ?? ''
+  const passes = ['T70', 'T71', 'T72', 'T73', 'T74'].map((id) => ({ id, ok: / \.{3,} PASS/.test(lineOf(id)) }))
+  const known = [
+    { id: 'T68', ok: lineOf('T68').trimEnd().endsWith('FAIL - unexpected A4.4 failures: T06, T67, T73') || / \.{3,} PASS/.test(lineOf('T68')) },
+    { id: 'T69', ok: lineOf('T69').trimEnd().endsWith('FAIL - unexpected A4.3 failures: T06') || / \.{3,} PASS/.test(lineOf('T69')) },
+  ]
+  check(
+    'T10',
+    'A4.5 → A1 chain: regressions as accepted, A1 PASS',
+    passes.every((p) => p.ok) && known.every((k) => k.ok),
+    `T70–T74 ${passes.map((p) => `${p.id} ${p.ok ? 'PASS' : 'FAIL'}`).join(', ')}; T68/T69 ${known.every((k) => k.ok) ? 'only the accepted later-phase items (A4.4 T06, T67, T73; A4.3 T06)' : 'DIFFERENT from the accepted runs'}`,
+  )
 
   say('')
   if (failures.length) {
