@@ -19,7 +19,7 @@ on:
     paths-ignore:
       - 'tools/regression/**'
       - '.github/**'
-  # TRIAL ONLY (removed before merge): pushes to this branch run the A8.10 suite on the A8.10 branch.
+  # TRIAL ONLY (removed before merge): pushes to this branch run the A8.10 suite on main.
   push:
     branches: [chore/regression-ci]
 
@@ -53,7 +53,7 @@ jobs:
           case "$EVENT" in
             workflow_dispatch) TARGET="$INPUT_TARGET"; SUITE="$INPUT_SUITE" ;;
             pull_request) TARGET="$PR_HEAD"; SUITE="$(tr -d '[:space:]' < ci-tools/tools/regression/pr-suite.txt)" ;;
-            push) TARGET="feature/a8-10-phase-closure"; SUITE="test:a8:phase-closure" ;;
+            push) TARGET="main"; SUITE="test:a8:phase-closure" ;;
           esac
           case "$SUITE" in test:*) ;; *) echo "suite must be an npm test:* script, got '$SUITE'"; exit 1 ;; esac
           echo "TARGET_REF=$TARGET" >> "$GITHUB_ENV"
