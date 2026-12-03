@@ -27,6 +27,8 @@ The equivalence of this method with the unmemoized chain was verified for A8.10 
   - adds up to 16 GB of swap;
   - shields the runner's own processes from the kernel's OOM killer, so a shortage fails a test visibly instead of losing the job.
   
+  Measured on the A8.10 suite (run 47134686259): lowest available memory 509 MB of 16 GB, about 15 minutes in, with 1 GB of swap used at the peak.
+
   The artifact also has `resources.log` (memory, swap, load and node processes every 30 s) and `kernel-oom.log`.
 - **Secrets** (Settings → Secrets and variables → Actions). They are never committed and never uploaded:
   - `SBN_BACKEND_ENV`: the full content of `backend/.env`

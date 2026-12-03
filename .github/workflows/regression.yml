@@ -19,9 +19,6 @@ on:
     paths-ignore:
       - 'tools/regression/**'
       - '.github/**'
-  # TRIAL ONLY (removed before merge): pushes to this branch run the A8.10 suite on main.
-  push:
-    branches: [chore/regression-ci]
 
 permissions:
   contents: read
@@ -53,7 +50,6 @@ jobs:
           case "$EVENT" in
             workflow_dispatch) TARGET="$INPUT_TARGET"; SUITE="$INPUT_SUITE" ;;
             pull_request) TARGET="$PR_HEAD"; SUITE="$(tr -d '[:space:]' < ci-tools/tools/regression/pr-suite.txt)" ;;
-            push) TARGET="main"; SUITE="test:a8:phase-closure" ;;
           esac
           case "$SUITE" in test:*) ;; *) echo "suite must be an npm test:* script, got '$SUITE'"; exit 1 ;; esac
           echo "TARGET_REF=$TARGET" >> "$GITHUB_ENV"
@@ -153,8 +149,18 @@ jobs:
           chmod +x "$GITHUB_WORKSPACE/ci-tools/tools/regression/shim/npm"
           export PATH="$GITHUB_WORKSPACE/ci-tools/tools/regression/shim:$PATH"
           # Every 30 s: memory, swap, load, node processes and their total RSS, free disk (uploaded as resources.log).
+          # Node processes are found by executable, since Node renames its main thread and npm rewrites its title.
+          NODE_BIN="$(readlink -f "$SBN_MEMO_NODE")"
+          node_stats() {
+            n=0; kb=0
+            for p in /proc/[0-9]*; do
+              [ "$(readlink -f "$p/exe" 2>/dev/null)" = "$NODE_BIN" ] || continue
+              r=$(awk '/^VmRSS:/{print $2}' "$p/status" 2>/dev/null); n=$((n+1)); kb=$((kb+${r:-0}))
+            done
+            echo "$n procs $((kb/1024)) MB"
+          }
           ( while true; do
-              echo "$(date -u +%H:%M:%S) mem $(free -m | awk '/^Mem:/{print "used "$3" avail "$7" of "$2" MB"}') | swap $(free -m | awk '/^Swap:/{print "used "$3" of "$2" MB"}') | load $(cut -d' ' -f1-3 /proc/loadavg) | node $(pgrep -c -x node || true) procs $(ps -C node -o rss= | awk '{s+=$1} END{print int(s/1024)}') MB | disk $(df -h --output=avail / | tail -1 | tr -d ' ') free"
+              echo "$(date -u +%H:%M:%S) mem $(free -m | awk '/^Mem:/{print "used "$3" avail "$7" of "$2" MB"}') | swap $(free -m | awk '/^Swap:/{print "used "$3" of "$2" MB"}') | load $(cut -d' ' -f1-3 /proc/loadavg) | node $(node_stats) | disk $(df -h --output=avail / | tail -1 | tr -d ' ') free"
               sleep 30
             done ) >> "$RUNNER_TEMP/resources.log" 2>&1 &
           MONITOR=$!
