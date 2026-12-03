@@ -562,3 +562,66 @@ Both run inside CRG-G08 itself, every run, and are rolled back:
 - A hand-made `exception_closure_probe_<run>`, created by no migration and carrying the same `closure` term as A8.9's
   table, must still be refused by every pattern that holds `closure` (A7.4 and A7.5). So the correction exempts no
   table by its name.
+
+
+## 5. A1 on Linux — 28/28 accepted beside the Windows 27/28 in A4.1–A4.5 (before the regression CI)
+
+Corrected on `fix/a1-linux-sigterm-expectation`, from `main` after the A8.10 merge, at the head developer's decision, as
+a separate corrective PR merged before the GitHub Actions regression CI. It is a harness change only. No product
+module, migration, schema, permission, audit action, route, frontend page or accepted contract changes.
+
+### Why
+
+A1's T25 ("worker graceful stop") sends SIGTERM to the worker and waits for a graceful exit. Windows cannot deliver
+that signal to the child, so on every Windows machine T25 fails with its documented limitation and A1 ends **27/28**.
+A4.1–A4.5 each assert A1 as exactly that: `/27\/28 PASS/` and a `worker graceful stop` line.
+
+The regression CI runs on a Linux runner. There the signal is delivered, T25 **passes**, and A1 ends **28/28**, a
+strictly better result. The five checks refused it. The refusal cascaded up every chain that nests A4 (A4.6 → A8.10
+and CRG-01), so CI could not be a gate.
+
+Two wrong fixes were rejected:
+- making T25 fail on Linux, which would be a fake result;
+- marking the five checks N/A, which would be a weakening.
+
+### Changed predicate
+
+Each check keeps its original predicate unchanged as the first term. The only new acceptance is a complete A1 run
+on a platform where T25 itself passes:
+
+```
+(/27\/28 PASS/.test(a1.output) && /worker graceful stop/.test(a1.output))
+  || (/automated summary: 28\/28 PASS/.test(a1.output) && /T25 worker graceful stop \.+ PASS/.test(a1.output))
+```
+
+On Windows the first term decides, exactly as before. The detail text, the check ids and titles, and every other
+check are unchanged. The detail still ends "(only the known Windows SIGTERM limitation)", which on Linux reads as
+history. The five suites are the only ones that assert A1's count: every later suite reads these checks' verdicts.
+
+| Suite | Check |
+|---|---|
+| `backend/src/integration/a4-patient/a4-patient.integration.ts` | A4.1 T49 A1 regression |
+| `backend/src/integration/a4-clinician-assignment/a4-clinician-assignment.integration.ts` | A4.2 T69 A1 regression |
+| `backend/src/integration/a4-insurance-membership/a4-insurance-membership.integration.ts` | A4.3 T66 A1 regression |
+| `backend/src/integration/a4-encounter/a4-encounter.integration.ts` | A4.4 T78 A1 regression |
+| `backend/src/integration/a4-encounter-diagnosis/a4-encounter-diagnosis.integration.ts` | A4.5 T74 A1 regression |
+
+### Acceptance of this correction (`npm run test:harness-corrections:a4`)
+
+| Check | What it proves |
+|---|---|
+| T01 | The branch changes exactly the five suites, this record, one `package.json` script line and its own harness |
+| T02 | `package.json` gains one line and loses none |
+| T03 | In each suite exactly one line changed, and the new line is the old line with the predicate replaced |
+| T04 | All five committed predicates are identical, and each contains the original predicate verbatim |
+| T05 | Each committed predicate accepts the Windows result (27/28, T25 failing with its limitation) and the Linux result (28/28, T25 PASS) |
+| T06 | **Negative test:** each committed predicate refuses 26/28 (another A1 check failed), 28/28 without a T25 line, no output, and an aborted run |
+| T07 | The original predicate alone still accepts Windows 27/28 and refuses 28/28, so the Linux term is the only new acceptance |
+| T08 | A real A1 run on the current machine is accepted by all five |
+| T09 | This section names every corrected check and the acceptance script |
+| T10 | The A4.5 → A1 chain runs, and all seven A4.5 regression checks (T68–T74) pass |
+
+### Proof
+
+The run of `test:harness-corrections:a4` at the PR's HEAD, and a regression CI run on Linux after the merge, in which
+A4.1–A4.5 accept A1's 28/28.
