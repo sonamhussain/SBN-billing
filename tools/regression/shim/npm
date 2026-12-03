@@ -1,0 +1,28 @@
+#!/bin/sh
+# SBN memoized regression shim (POSIX twin of npm.cmd). memo-npm.mjs decides and exits; a real run then executes while
+# only this shell waits, so the process shape matches a plain nested run. See tools/regression/README.md.
+NODE="${SBN_MEMO_NODE:-node}"
+DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+JS="$DIR/../memo-npm.mjs"
+TOK="$$$(date +%s%N 2>/dev/null)"
+"$NODE" "$JS" begin "$TOK" "$@" || exit $?
+F="${TMPDIR:-/tmp}/sbn-memo-$TOK.txt"
+IFS='|' read -r MODE A B P < "$F"
+rm -f "$F"
+case "$MODE" in
+  REPLAYED)
+    exit "$A" ;;
+  PASS)
+    PATH="$P"; export PATH
+    "$NODE" "$A" "$@"; RC=$?
+    "$NODE" "$JS" pass "$RC" "$@"
+    exit "$RC" ;;
+  REAL)
+    PATH="$P"; export PATH
+    "$NODE" "$B" "$@" >"$A.out" 2>"$A.err"; RC=$?
+    "$NODE" "$JS" end "$A" "$RC"
+    exit "$RC" ;;
+  *)
+    echo "[memo-npm] no decision for: $*" >&2
+    exit 98 ;;
+esac
