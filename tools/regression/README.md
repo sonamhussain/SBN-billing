@@ -1,0 +1,44 @@
+# Regression tooling (CI and local)
+
+This folder is test tooling only. No product code imports it, and it changes no product contract, migration or record.
+
+## What it does
+The SBN harnesses form a nested chain: each suite runs its predecessor through `npm run test:<previous>`, down to A1. Without help, the ~56 suites run about 328 times per top-level run, and every build and database gate repeats each time.
+
+`memo-npm.mjs`, behind the `npm` shim on PATH (`shim/npm.cmd` on Windows, `shim/npm` on Linux), memoizes the chain:
+
+- The **first** call of a nested suite (`npm run test:*`) or a deterministic gate (`test:unit`, `typecheck`, `build`, `lint`, `db:validate`, `db:generate`, `db:status`, `db:verify:replay`) **runs for real**, in the same order and inside its parent's run window. Its exact stdout, stderr and exit status are saved.
+- A **repeated identical call** (same arguments, directory, TZ, LANG, LC_ALL and git HEAD) returns that saved real output.
+- **No individual test is ever replayed.** API calls, SQL, docker (database stop/start) and git always run for real.
+- Crashed or abnormal results (exit status other than 0 or 1) are never saved. A replayed `test:unit` takes at least 11 s, as a real one does, so pg-pool's 10 s idle timeout behaves as in an unmemoized run.
+- The shim removes exact duplicate PATH entries before npm starts. Windows `cmd` cannot find programs once PATH passes 8,191 characters.
+- Every call is written to `manifest.tsv` as REAL, REPLAYED, PASS-THROUGH or REAL-ABNORMAL, with the SHA-256 of its output.
+- `SBN_MEMO_MODE=record` disables replay completely (every call runs, every output is saved), for verification.
+
+The equivalence of this method with the unmemoized chain was verified for A8.10 (PR #110): **8,722 per-test verdicts identical, 0 different**.
+
+## GitHub Actions (`.github/workflows/regression.yml`)
+- **Runs:**
+  - by hand ("Run workflow": choose a branch and a top-level suite);
+  - on every pull request to `main` from this repository (the suite comes from `pr-suite.txt`; a module PR updates that file to its own suite).
+- **Runner:** Linux, Node 24.19.0, and Postgres 18.6 in Docker under the same container name, `sbn-billing-db-1`. The database is restored from the encrypted snapshot `ci-db.dump.enc`.
+- **Results:** a summary table on the run page (result, FAIL lines, memo counts, nested checkpoints) and an artifact with every log and the memo manifest, kept for 90 days.
+- **Secrets** (Settings → Secrets and variables → Actions). They are never committed and never uploaded:
+  - `SBN_BACKEND_ENV`: the full content of `backend/.env`
+  - `SBN_CI_SNAPSHOT_KEY`: the passphrase of `ci-db.dump.enc`
+- **The repository is public:** logs and artifacts are visible to everyone, so only synthetic data is ever used.
+
+## The CI database snapshot (`ci-db.dump.enc`)
+A fresh database holding only the fixed-id synthetic baseline the harnesses need, encrypted with AES-256 (PBKDF2, 200,000 iterations). Rebuild it after a migration that the baseline depends on.
+
+1. In the `sbn-billing-db-1` container, create an empty `sbn_billing_ci` (UTF8, `en_US.utf8`, template0).
+2. With `DATABASE_URL` pointing at `sbn_billing_ci` (a shell value overrides `.env`; `.env` itself does not change), run from `backend/`:
+   - `npm run db:migrate:deploy`
+   - `node --env-file=.env ../tools/regression/ci-baseline.mts base`
+   - `AUTHZ_DEV_BOOTSTRAP=true node --env-file=.env src/scripts/bootstrap-authz-dev.ts`
+   - `node --env-file=.env ../tools/regression/ci-baseline.mts viewer`
+3. Check: `test:a1:integration` gives 27/28 on Windows (T25 is the Windows SIGTERM limitation) and `test:a2:integration` gives 36/36.
+4. Warm-up: run `test:a5:validation-foundation` twice (the first run lacks cross-tenant data), with a server whose `DATABASE_URL` also points at `sbn_billing_ci`.
+5. Dump inside the container (`pg_dump -Fc -d sbn_billing_ci`), copy it out, then encrypt it:
+   `openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -in ci-db.dump -out ci-db.dump.enc -pass env:SBN_CI_SNAPSHOT_KEY`
+6. Delete the unencrypted dump. Commit only `ci-db.dump.enc`.

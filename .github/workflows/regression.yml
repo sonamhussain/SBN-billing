@@ -1,0 +1,152 @@
+name: Regression
+
+# Runs an SBN harness (and, through it, its whole nested regression chain) on a GitHub-hosted Linux runner, with the
+# memoized-nested tool in tools/regression. See tools/regression/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Branch to test (it must exist on GitHub)
+        required: true
+        default: main
+      suite:
+        description: Top-level npm script, for example test:a8:phase-closure
+        required: true
+        default: test:a8:phase-closure
+  pull_request:
+    branches: [main]
+    # A change to the regression tooling alone does not run the product regression.
+    paths-ignore:
+      - 'tools/regression/**'
+      - '.github/**'
+  # TRIAL ONLY (removed before merge): pushes to this branch run the A8.10 suite on the A8.10 branch.
+  push:
+    branches: [chore/regression-ci]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    # Pull requests from forks never receive secrets, so they are skipped.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      TZ: America/Los_Angeles
+      EVENT: ${{ github.event_name }}
+      INPUT_TARGET: ${{ inputs.target_ref }}
+      INPUT_SUITE: ${{ inputs.suite }}
+      PR_HEAD: ${{ github.head_ref }}
+    steps:
+      - name: Checkout the regression tools (this workflow's own commit)
+        uses: actions/checkout@v4
+        with:
+          path: ci-tools
+
+      - name: Choose the branch and the suite
+        run: |
+          case "$EVENT" in
+            workflow_dispatch) TARGET="$INPUT_TARGET"; SUITE="$INPUT_SUITE" ;;
+            pull_request) TARGET="$PR_HEAD"; SUITE="$(tr -d '[:space:]' < ci-tools/tools/regression/pr-suite.txt)" ;;
+            push) TARGET="feature/a8-10-phase-closure"; SUITE="test:a8:phase-closure" ;;
+          esac
+          case "$SUITE" in test:*) ;; *) echo "suite must be an npm test:* script, got '$SUITE'"; exit 1 ;; esac
+          echo "TARGET_REF=$TARGET" >> "$GITHUB_ENV"
+          echo "SUITE=$SUITE" >> "$GITHUB_ENV"
+          echo "Testing $SUITE on $TARGET"
+
+      - name: Checkout the code under test (full history, all branches)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_REF }}
+          fetch-depth: 0
+          path: sbn-billing
+
+      - name: Local branch with its origin upstream, as the harnesses expect
+        working-directory: sbn-billing
+        run: |
+          git checkout -B "$TARGET_REF" "origin/$TARGET_REF"
+          git branch --set-upstream-to="origin/$TARGET_REF"
+          git status -sb | head -1
+          echo "HEAD $(git rev-parse HEAD)"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+
+      - name: backend/.env from the repository secret (never committed, never uploaded)
+        working-directory: sbn-billing
+        env:
+          SBN_BACKEND_ENV: ${{ secrets.SBN_BACKEND_ENV }}
+        run: |
+          test -n "$SBN_BACKEND_ENV" || { echo "The SBN_BACKEND_ENV secret is missing"; exit 1; }
+          printf '%s\n' "$SBN_BACKEND_ENV" | tr -d '\r' > backend/.env
+
+      - name: Install packages
+        working-directory: sbn-billing
+        run: |
+          (cd backend && npm ci && npm run db:generate)
+          (cd frontend && npm ci)
+
+      - name: Database container sbn-billing-db-1, restored from the encrypted CI snapshot
+        working-directory: sbn-billing
+        env:
+          SNAPSHOT_KEY: ${{ secrets.SBN_CI_SNAPSHOT_KEY }}
+        run: |
+          test -n "$SNAPSHOT_KEY" || { echo "The SBN_CI_SNAPSHOT_KEY secret is missing"; exit 1; }
+          docker compose up -d db
+          for i in $(seq 1 60); do [ "$(docker inspect -f '{{.State.Health.Status}}' sbn-billing-db-1)" = healthy ] && break; sleep 2; done
+          PGU="$(sed -n 's/^POSTGRES_USER=//p' backend/.env | head -1 | tr -d "\"'")"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in "$GITHUB_WORKSPACE/ci-tools/tools/regression/ci-db.dump.enc" -out "$RUNNER_TEMP/ci-db.dump" -pass env:SNAPSHOT_KEY
+          docker cp "$RUNNER_TEMP/ci-db.dump" sbn-billing-db-1:/tmp/ci-db.dump
+          rm -f "$RUNNER_TEMP/ci-db.dump"
+          docker exec sbn-billing-db-1 psql -v ON_ERROR_STOP=1 -U "$PGU" -d postgres -c "CREATE DATABASE sbn_billing_test WITH TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8' OWNER $PGU"
+          docker exec sbn-billing-db-1 pg_restore --exit-on-error -U "$PGU" -d sbn_billing_test /tmp/ci-db.dump
+          (cd backend && npm run db:status)
+
+      - name: Start the API server
+        working-directory: sbn-billing/backend
+        run: |
+          nohup npm start > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 60); do curl -fsS http://localhost:3000/api/ready > /dev/null 2>&1 && break; sleep 2; done
+          curl -fsS http://localhost:3000/api/ready
+
+      - name: Regression (memoized nested)
+        id: run
+        working-directory: sbn-billing/backend
+        run: |
+          REAL_NPM="$(command -v npm)"
+          export SBN_MEMO_NODE="$(command -v node)"
+          export SBN_MEMO_TOP="$SUITE"
+          export SBN_MEMO_DIR="$RUNNER_TEMP/memo"
+          mkdir -p "$SBN_MEMO_DIR"
+          git rev-parse HEAD > "$SBN_MEMO_DIR/head.txt"
+          chmod +x "$GITHUB_WORKSPACE/ci-tools/tools/regression/shim/npm"
+          export PATH="$GITHUB_WORKSPACE/ci-tools/tools/regression/shim:$PATH"
+          set +e
+          "$REAL_NPM" run "$SUITE" 2>&1 | tee "$RUNNER_TEMP/regression.log"
+          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: always()
+        run: node ci-tools/tools/regression/ci-summary.mjs "$RUNNER_TEMP/regression.log" "$RUNNER_TEMP/memo" sbn-billing/backend >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs and the memo manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            sbn-billing/backend/*.log
+            ${{ runner.temp }}/memo
+            ${{ runner.temp }}/regression.log
+            ${{ runner.temp }}/server.log
+          retention-days: 90
+
+      - name: Result
+        run: test "${{ steps.run.outputs.exit }}" = "0"
