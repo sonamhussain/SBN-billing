@@ -33,7 +33,7 @@ A fresh database holding only the fixed-id synthetic baseline the harnesses need
 
 1. In the `sbn-billing-db-1` container, create an empty `sbn_billing_ci` (UTF8, `en_US.utf8`, template0).
 2. With `DATABASE_URL` pointing at `sbn_billing_ci` (a shell value overrides `.env`; `.env` itself does not change), run from `backend/`:
-   - `npm run db:migrate:deploy`
+   - `npm run db:migrate:deploy`, **from an LF checkout** (`git -c core.autocrlf=false clone …`). Prisma records each migration's checksum from the file's bytes, and CI checks out the committed LF files. A Windows working copy (CRLF, sometimes mixed) would record checksums that CI can never match.
    - `node --env-file=.env ../tools/regression/ci-baseline.mts base`
    - `AUTHZ_DEV_BOOTSTRAP=true node --env-file=.env src/scripts/bootstrap-authz-dev.ts`
    - `node --env-file=.env ../tools/regression/ci-baseline.mts viewer`
