@@ -1,7 +1,7 @@
 import 'dotenv/config'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { delimiter } from 'node:path'
 import { prisma } from '../../shared/database/prisma.ts'
 import { auth } from '../../shared/auth/auth.ts'
@@ -159,7 +159,8 @@ const ALLOWED = [
 ]
 const A89_HARNESS = 'backend/src/integration/a8-exception-closure/a8-exception-closure.integration.ts'
 const A810_HARNESS = 'backend/src/integration/a8-phase-closure/a8-phase-closure.integration.ts'
-const DISCLOSED = [REPLAY_SCRIPT, A89_HARNESS, A810_HARNESS]
+const CI_WORKFLOW = '.github/workflows/regression.yml'
+const DISCLOSED = [REPLAY_SCRIPT, A89_HARNESS, A810_HARNESS, CI_WORKFLOW]
 // The packet's vocabulary (§2), copied here from the approved packet v3 so that the code is judged against it.
 const PACKET = {
   routeTypes: ['DUBAI_DHPO_ECLAIMLINK', 'CONTROLLED_SYNTHETIC'],
@@ -341,7 +342,7 @@ async function main() {
     'T003',
     'A8.4 duplicate closure retained; no A8.4 code',
     a84Paths.length === 0 && a89RegisterFlat.includes('On 2026-11-04 the architecture owner closed the earlier A8.4 specification as a duplicate of A8.3') && a89RegisterFlat.includes('No A8.4 code exists') &&
-      gitOk(`diff --quiet origin/main HEAD -- ${A89_REGISTER}`) && !packageScripts.some((s) => /a8[:._-]?4\b/i.test(s)) && a84Permissions.length === 0,
+      gitOk(`diff --quiet origin/main HEAD -- :(top)${A89_REGISTER}`) && !packageScripts.some((s) => /a8[:._-]?4\b/i.test(s)) && a84Permissions.length === 0,
     a84Paths.length === 0
       ? 'the A8.9 register still records the 2026-11-04 closure of A8.4 as a duplicate of A8.3, byte-identical to main; no A8.4 module, migration, suite, script or permission exists at HEAD'
       : `A8.4 paths exist: ${a84Paths.join(', ').slice(0, 200)}`,
@@ -403,7 +404,7 @@ async function main() {
   // the earlier owner comes back exactly as declared and nothing else of its code is removed; the only new code lines are
   // the declared ones (the replay script's additive A9.1 block aside, judged by T010). Comment lines are free text.
   const diffLinesOf = (file: string) => {
-    const lines = gitArgs(['diff', '--unified=0', 'origin/main...HEAD', '--', file]).split(/\r?\n/).map((l) => l.replace(/\r$/, ''))
+    const lines = gitArgs(['diff', '--unified=0', 'origin/main...HEAD', '--', `:(top)${file}`]).split(/\r?\n/).map((l) => l.replace(/\r$/, ''))
     const isCode = (l: string) => l.slice(1).trim() !== '' && !/^\s*\/\//.test(l.slice(1))
     return { removed: lines.filter((l) => /^-(?!--)/.test(l) && isCode(l)).map((l) => l.slice(1)), added: lines.filter((l) => /^\+(?!\+\+)/.test(l) && isCode(l)).map((l) => l.slice(1)) }
   }
@@ -440,7 +441,16 @@ async function main() {
       ),
     },
   ]
-  const appDiff = gitArgs(['diff', 'origin/main...HEAD', '--', 'backend/src/app.ts'])
+  // The CI workflow (head developer decision, 2026-12-05): exactly two added commands and their comment, nothing removed.
+  const workflowDiff = diffLinesOf(CI_WORKFLOW)
+  const workflowAdded = workflowDiff.added.filter((line) => !/^\s*#/.test(line)).map((line) => line.trim())
+  corrections.push({
+    file: CI_WORKFLOW,
+    ok: workflowDiff.removed.length === 0 && same(workflowAdded, ['(cd backend && npm run db:migrate:deploy)', '(cd backend && AUTHZ_DEV_BOOTSTRAP=true node --env-file=.env src/scripts/bootstrap-authz-dev.ts)']),
+    removed: workflowDiff.removed.length,
+    added: workflowDiff.added.length,
+  })
+  const appDiff = gitArgs(['diff', 'origin/main...HEAD', '--', ':(top)backend/src/app.ts'])
   const addedAppLines = appDiff.split(/\r?\n/).filter((l) => /^\+[^+]/.test(l) && l.trim() !== '+')
   const removedAppLines = appDiff.split(/\r?\n/).filter((l) => /^-[^-]/.test(l))
   check(
@@ -449,7 +459,7 @@ async function main() {
     changedPaths.length > 0 && outOfScope.length === 0 && laterDomain.length === 0 && removedAppLines.length === 0 &&
       addedAppLines.filter((l) => /app\.use\(/.test(l)).length === 1 && addedAppLines.some((l) => /app\.use\('\/api\/facilities', claimsExchangeProfileRouter\)/.test(l)) && corrections.every((c) => c.ok),
     outOfScope.length + laterDomain.length === 0
-      ? `${changedPaths.length} path(s): the A9.1 module, panel, harness, migration and register, the §14 additive lines and the three disclosed corrections, each exactly as declared (${corrections.map((c) => `${c.file.split('/').pop()} −${c.removed}/+${c.added} code line(s) ${c.ok ? 'exact' : 'NOT AS DECLARED'}`).join('; ')}); app.ts gains exactly one router and loses nothing; no adapter, eligibility network, XML, outbox, transport, inbox, retry worker or remittance path`
+      ? `${changedPaths.length} path(s): the A9.1 module, panel, harness, migration and register, the §14 additive lines and the four disclosed corrections, each exactly as declared (${corrections.map((c) => `${c.file.split('/').pop()} −${c.removed}/+${c.added} code line(s) ${c.ok ? 'exact' : 'NOT AS DECLARED'}`).join('; ')}); app.ts gains exactly one router and loses nothing; no adapter, eligibility network, XML, outbox, transport, inbox, retry worker or remittance path`
       : `unexpected: ${[...new Set([...outOfScope, ...laterDomain])].join(', ').slice(0, 300)}`,
   )
   const migrationDirsAt = (ref: string) => git(`ls-tree -d --name-only --full-tree ${ref} backend/prisma/migrations/`).split(/\r?\n/).filter((line) => /\/\d{14}_/.test(line))
@@ -2197,8 +2207,415 @@ async function main() {
     `DRG, grouping, remittance-advice and payment paths answer ${drgProbes.map((r) => r.status).join('/')}; no such path, table or code exists on this branch`,
   )
 
-  // ---------------------------------------------------------------- (continued: T101–T130)
-  //@@PART4@@
+  // ---------------------------------------------------------------- backward regressions (T101–T110)
+  section('Backward regressions — A8.10 invoked (nesting A8.9 -> A8.8 -> … -> A7.10 -> … -> A1, then CRG-01B -> CRG-01A and the A8.5 chain), one chain, never in parallel; every A9.1 row of this run unchanged across it')
+  await apiReady('the A8.10 and backward regression chain')
+  const a91RowsBeforeChain = await runRowsHash()
+  const countsBeforeChain = await counts()
+  const a810Chain = run('npm run test:a8:phase-closure')
+  const a810Log = `a91-nested-a810-${runId}.log`
+  writeFileSync(a810Log, a810Chain.output)
+  await waitFor(databaseUp, 90_000)
+  await apiReady('the checks after the regression chain')
+  const a91RowsAfterChain = await runRowsHash()
+  const countsAfterChain = await counts()
+  const a810Rows = suiteLines(a810Chain.output, 'A8.10')
+  const a810Failing = a810Rows.filter((row) => row.verdict === 'FAIL').map((row) => row.id)
+  const a810Verdict = (id: string) => a810Rows.find((row) => row.id === id)?.verdict ?? 'missing'
+  // A8.10 asserts facts about its own branch (name, allowlist, its one CRG-01A correction, its pushed HEAD and its own
+  // runs) and re-proves its nested causes against that branch. On A9.1 those statements are obsolete by design; every
+  // other A8.10 check is substantive. T125 proves each cause independently on THIS branch, down to A7.9.
+  const a810NonApplicable: Record<string, string> = {
+    T008: "A8.10 'One clean branch from main, remote parity' requires the A8.10 feature branch and its origin; THIS branch's clean tree, base and parity are proved by T005 and T122 here",
+    T009: "A8.10 'Diff: tests and docs only, no runtime' applies A8.10's own allowlist (its harness and register); A9.1 legitimately adds its module, migration, routes, panel, harness and register (T007 here)",
+    T010: "A8.10 'Earlier owners, literals and migrations unchanged' compares error codes, permissions, audit codes and migrations with main and requires A8.10's own CRG-01A correction hunks; A9.1 adds its own codes, permissions, audit action and one migration, additively, and leaves every earlier literal, migration and the corrected CRG-01A harness unchanged (T121 and T125 here)",
+    T124: "A8.10 'Raw nested failures kept, categorized, replaced' re-proves each nested cause against the A8.10 branch; here every one is re-proved on this branch, down to A7.9 (T125)",
+    T125: "A8.10 'Independent complete run at exact pushed HEAD' requires 124 passing checks before it and HEAD = origin/feature/a8-10-…; THIS run's identity is proved by T123 and T124 here",
+    T126: "A8.10 'Second run at the SAME pushed HEAD' compares HEAD with origin/feature/a8-10-…; THIS branch's parity is proved by T122 and T124 here",
+    T128: "A8.10 'Clean status, parity, allowlist, hashes, restart' applies A8.10's allowlist and origin parity; THIS branch's are proved by T007, T121 and T122 here",
+  }
+  const a810Undocumented = a810Failing.filter((id) => !(id in a810NonApplicable))
+  const a810Summary = a810Chain.output.match(/\[A8\.10\] automated summary: (\d+)\/(\d+) PASS/)
+  const a810Ran = a810Summary !== null && a810Rows.some((row) => row.id === 'T130') && !/\[A8\.10\] RUN ABORTED|\[A8\.10\] uncaught error|\[A8\.10\] INVALID RUN/.test(a810Chain.output)
+  const a810Passing = a810Rows.filter((row) => row.verdict === 'PASS').length
+  for (const text of a810Chain.output.split(/\r?\n/).filter((l) => /^\[A8\.10\] T\d{3} .* \.{3,} FAIL|RUN ABORTED|uncaught error|INVALID RUN/.test(l))) progress(`nested: ${text.slice(0, 300)}`)
+  check(
+    'T101',
+    'A8.10 phase closure substantive regression',
+    a810Ran && Number(a810Summary?.[2]) - Number(a810Summary?.[1]) === a810Failing.length && a810Undocumented.length === 0 && a810Passing === 130 - a810Failing.length && a810Passing >= 120 &&
+      a810Verdict('T090') === 'PASS' && a91RowsAfterChain === a91RowsBeforeChain && same(countsAfterChain, countsBeforeChain),
+    !a810Ran
+      ? 'the A8.10 suite did not complete'
+      : a810Undocumented.length > 0
+        ? `undocumented A8.10 failures: ${a810Undocumented.join(', ')}`
+        : `${(a810Chain.output.match(/\[A8\.10\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A8.10] automated summary: ', 'A8.10 ')}; all ${a810Passing} substantive checks PASS (T090, corrected, among them) and every failure (${a810Failing.join(', ')}) is a documented branch-only item; every A9.1 row and audit of this run is byte-identical across the chain`,
+  )
+  check('T102', 'A8.9 closure and reconstruction regression', a810Verdict('T101') === 'PASS', `A8.10 T101 (A8.9 T001–T130, with its own documented branch-only items) ${a810Verdict('T101')}`)
+  check('T103', 'A8.8 escalation regression; branch-only explained', a810Verdict('T102') === 'PASS', `A8.10 T102 (A8.8) ${a810Verdict('T102')}; its branch-only items are kept, categorized and re-proved here (T125)`)
+  check('T104', 'A8.7 resolution terminal states regression', a810Verdict('T103') === 'PASS', `A8.10 T103 (A8.7) ${a810Verdict('T103')}`)
+  check('T105', 'A8.6 remediation work regression', a810Verdict('T104') === 'PASS', `A8.10 T104 (A8.6) ${a810Verdict('T104')}`)
+  check(
+    'T106',
+    'A8.5 and A8.1–A8.3 owner regressions',
+    ['T105', 'T106', 'T107', 'T108'].every((id) => a810Verdict(id) === 'PASS'),
+    `A8.10 T105 (A8.5) ${a810Verdict('T105')}, T106 (A8.3, no A8.4 runtime) ${a810Verdict('T106')}, T107 (A8.2) ${a810Verdict('T107')}, T108 (A8.1) ${a810Verdict('T108')}`,
+  )
+  check('T107', 'A7.10 through A7.1 regression chain', a810Verdict('T109') === 'PASS', `A8.10 T109 (A7.10 and A7.1–A7.9) ${a810Verdict('T109')}`)
+  check('T108', 'A6.10 → A6.1 and A5.10 regressions', a810Verdict('T110') === 'PASS' && a810Verdict('T111') === 'PASS', `A8.10 T110 (A6.10 → A6.1, frozen vectors byte-identical) ${a810Verdict('T110')}, T111 (A5.10 → A5.1, legacy and V2 handoff) ${a810Verdict('T111')}`)
+  const a3Scope = run('npm run test:a3:scope')
+  check('T109', 'A1–A4 scope/tenant/authorization regressions', a810Verdict('T112') === 'PASS' && a3Scope.ok, `A8.10 T112 (A4 → A1, A3 and A2) ${a810Verdict('T112')}; the A3.9 scope suite over this branch's files ${a3Scope.ok ? 'PASS' : 'FAIL'}`)
+  check('T110', 'CRG-A/B V1/V2 historical coding compatibility', a810Verdict('T113') === 'PASS' && a810Verdict('T114') === 'PASS', `A8.10 T113 (CRG-01B V2 frozen coding and golden vectors) ${a810Verdict('T113')}, T114 (CRG-01A release, rights and service date) ${a810Verdict('T114')}`)
+
+  // ---------------------------------------------------------------- build and operability (T111–T120)
+  section('Build and operability: backend units and typecheck, frontend lint and build, migration status and checksums, the scratch replay, health and ready through the database outage, zero unexpected 5xx and pg warnings, no reference value in any log, no unexpected persisted record')
+  const allUnit = run('npm run test:unit')
+  check('T111', 'Backend unit tests including A9.1 pass', allUnit.ok && /ℹ fail 0/.test(allUnit.output) && unitRun.ok, `backend unit suite: ${(allUnit.output.match(/ℹ pass \d+/) ?? ['no count'])[0]}, ${(allUnit.output.match(/ℹ fail \d+/) ?? ['no count'])[0]}; the A9.1 unit files alone pass (T072)`)
+  const typecheck = run('npm run typecheck')
+  check('T112', 'Backend TypeScript typecheck passes', typecheck.ok, 'backend typecheck clean, including the A9.1 module and this harness')
+  const lint = run('npm run lint --prefix ../frontend')
+  check('T113', 'Frontend lint passes', lint.ok, `frontend lint clean, including the A9.1 panel (${changedPaths.filter((p) => p.startsWith('frontend/')).length} frontend path(s) changed)`)
+  const build = run('npm run build --prefix ../frontend')
+  check('T114', 'Frontend production build passes', build.ok && !changedPaths.some((p) => /package-lock\.json$|bun\.lockb?$|frontend\/package\.json$/.test(p)), `frontend production build ${(build.output.match(/built in [\dms.]+/) ?? ['ok'])[0]}; no dependency or lockfile changed`)
+  // As the accepted A8.10 suite judges it: the raw committed blob, or the bytes on disk (line endings as checked out).
+  const appliedChecksums = await prisma.$queryRawUnsafe<{ migration_name: string; checksum: string }[]>(`SELECT migration_name, checksum FROM _prisma_migrations WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL ORDER BY migration_name`)
+  const committedBlob = (path: string) => spawnSync('git', ['show', `HEAD:${path}`], { encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 }).stdout ?? Buffer.alloc(0)
+  const checksumMismatch = headMigrationDirs.filter((dir) => {
+    const name = dir.split('/').pop() as string
+    const applied = appliedChecksums.find((row) => row.migration_name === name)
+    const blob = committedBlob(`${dir}/migration.sql`)
+    const onDisk = `prisma/migrations/${name}/migration.sql`
+    return !applied || !((blob.length > 0 && sha256Of(blob) === applied.checksum) || (existsSync(onDisk) && sha256Of(readFileSync(onDisk)) === applied.checksum))
+  })
+  const statusNow = run('npm run db:status')
+  check(
+    'T115',
+    'DB migration status and committed checksums match',
+    statusNow.ok && /Database schema is up to date/.test(statusNow.output) && checksumMismatch.length === 0 && appliedChecksums.length === headMigrationDirs.length,
+    checksumMismatch.length === 0
+      ? `the working database is up to date (never reset); all ${appliedChecksums.length} applied migrations, ${MIGRATION_NAME} included, carry exactly the checksum of their committed file`
+      : `checksum differs or not applied: ${checksumMismatch.join(', ').slice(0, 300)}`,
+  )
+  check(
+    'T116',
+    'Scratch migration replay and every guard pass',
+    replay.ok && appliedCount === headMigrationDirs.length && replaySummary[1] === 0 && /PASS {2}the A9\.1 tables are exactly claims_exchange_profile_events and claims_exchange_profile_versions/.test(replay.output) && fkRules.length === 11,
+    `the empty-scratch replay applied all ${appliedCount} migrations with ${replaySummary[0] ?? '?'} catalog checks passed and ${replaySummary[1] ?? '?'} failed (T010), every A9.1 trigger, CHECK, key and column included; every guard refused its direct-SQL bypass (T041–T050)`,
+  )
+  check(
+    'T117',
+    'Health/ready DB outage and recovery truthful',
+    upHealth === 200 && upReady === 200 && stopped && downReady && downSamples.every((code) => code === 200) && restarted && recovered && rowsAfterOutage === rowsBeforeOutage,
+    `up ${upHealth}/${upReady}; with the database stopped health stayed ${downSamples.join('/')} (the process is alive) and ready reported 503; after the restart ready 200 again, and every A9.1 row and audit of this run hashed as before (T078)`,
+  )
+  const nestedLogNames = [...new Set([...a810Chain.output.matchAll(/(a810-[a-z0-9-]+-A810-\d{13}\.log)/g)].map((m) => m[1]))]
+  const nestedLogText = nestedLogNames.filter((name) => existsSync(name)).map((name) => readFileSync(name, 'utf8')).join('\n')
+  const pgWarnings = (text: string) => (text.match(/Calling client\.query\(\) when the client is already executing a query/g) ?? []).length
+  check(
+    'T118',
+    'Zero unexpected HTTP 5xx or pg deprecation warnings',
+    serverErrors === 0 && connectionResets === 0 && driverWarnings.length === 0 && pgWarnings(a810Chain.output) === 0 && pgWarnings(nestedLogText) === 0 && pgWarnings(serverLogText() ?? '') === 0,
+    `${serverErrors} HTTP 5xx and ${connectionResets} connection resets in this run; ${driverWarnings.length + pgWarnings(a810Chain.output) + pgWarnings(nestedLogText) + pgWarnings(serverLogText() ?? '')} pg client.query() deprecation warnings here, in the A8.10 chain, its ${nestedLogNames.length} nested logs and the server log`,
+  )
+  const logNeedles = [...secretReferences, ...issuedReferences.filter((value) => value.startsWith('ENDPOINT:'))].flatMap((value) => [value, sha256Of(Buffer.from(value)), value.slice(value.indexOf(':') + 1)])
+  const logPlaces: Record<string, string> = { 'this harness': printed.join('\n'), 'the server log': serverLogText() ?? '', 'the A8.10 chain': a810Chain.output, 'its nested logs': nestedLogText }
+  const logLeaks = Object.entries(logPlaces).filter(([, text]) => logNeedles.some((needle) => text.includes(needle))).map(([where]) => where)
+  check(
+    'T119',
+    'No route/secret/credential/patient leakage in logs',
+    serverLogPath !== null && logNeedles.length >= 30 && logLeaks.length === 0 && (await leakSearch()).found.length === 0 && phiKeys.length === 0,
+    logLeaks.length === 0
+      ? `${logNeedles.length / 3} credential, certificate and endpoint reference values (each also as its key and its SHA-256) appear in none of this harness's output, the server log (${serverLogPath}), the A8.10 chain or its nested logs; no response body of this run carries a patient or person field (T040)`
+      : `found in: ${logLeaks.join(', ')}`,
+  )
+  const strayVersions = await prisma.$queryRawUnsafe<{ n: number }[]>(
+    `SELECT count(*)::int AS n FROM ${VERSIONS} v JOIN facilities f ON f.id = v.facility_id WHERE v.recorded_at >= $1 AND f.name NOT LIKE $2`,
+    runStartedAt, `${runId}%`,
+  )
+  const orphanAudits = await prisma.$queryRawUnsafe<{ n: number }[]>(
+    `SELECT count(*)::int AS n FROM audit_events a WHERE a.action_code = $1 AND a.occurred_at >= $2 AND NOT EXISTS (SELECT 1 FROM ${EVENTS} e WHERE e.id = a.entity_id)`,
+    AUDIT_ACTION, runStartedAt,
+  )
+  const foreignContract = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT (SELECT count(*) FROM ${VERSIONS} WHERE contract_version <> $1) + (SELECT count(*) FROM ${EVENTS} WHERE contract_version <> $1)::int AS n`, CONTRACT)
+  check(
+    'T120',
+    'Fixtures and negative tests leave no stray records',
+    strayVersions[0].n === 0 && orphanAudits[0].n === 0 && Number(foreignContract[0].n) === 0 && same(await counts(), countsAfterChain) && same(await counts(), countsBeforeChain),
+    `every A9.1 version of this run belongs to a facility this run created; every audit of this run names an event that exists; no planted row (other contract, missing predecessor, foreign event, expired evidence) persisted; every refused request left the counts as they were (T011–T100) and the regression chain wrote no A9.1 row`,
+  )
+
+  // ---------------------------------------------------------------- handoff and independent acceptance (T121–T130)
+  section('Handoff and independent acceptance: the exact allowlist and every earlier contract, a clean tree at the exact pushed HEAD, one executed assertion per check, this run\'s identity, the raw nested failures re-proved on this branch, digests, the onboarding evidence register, no external claim, the A9.2 handoff and the A10/A11 gate')
+  const headNow = git('rev-parse HEAD')
+  const originHead = gitArgs(['rev-parse', '--verify', '--quiet', `origin/${a91Branch}`])
+  const listAt = (ref: string, path: string, pattern: RegExp) => [...gitArgs(['show', `${ref}:${path}`]).matchAll(pattern)].map((m) => m[1])
+  const errorsAt = (ref: string) => listAt(ref, 'backend/src/shared/errors/error.types.ts', /^\s+'([A-Z_]+)',/gm)
+  const permissionsAt = (ref: string) => listAt(ref, 'backend/src/shared/authorization/authorization.types.ts', /^\s+'([A-Za-z_]+\.[A-Za-z_]+)',/gm)
+  const auditsAt = (ref: string) => listAt(ref, 'backend/src/modules/audit/audit.types.ts', /^\s+'([a-z_]+\.[a-z_]+)',/gm)
+  const additiveOnly = (head: string[], main: string[], own: RegExp) => main.every((item) => head.includes(item)) && head.filter((item) => !main.includes(item)).every((item) => own.test(item)) && head.length > main.length
+  const migrationBytesOf = (ref: string, dirs: string[]) => sha256Of(Buffer.from(dirs.map((dir) => gitArgs(['show', `${ref}:${dir}/migration.sql`])).join('\n')))
+  check(
+    'T121',
+    'Exact allowed paths; old contracts unchanged',
+    changedPaths.length > 0 && outOfScope.length === 0 && laterDomain.length === 0 && corrections.every((c) => c.ok) && same(contractsHead, contractsMain) &&
+      additiveOnly(errorsAt('HEAD'), errorsAt('origin/main'), /^CLAIMS_EXCHANGE_PROFILE_/) && additiveOnly(permissionsAt('HEAD'), permissionsAt('origin/main'), /^integrationProfile\./) &&
+      additiveOnly(auditsAt('HEAD'), auditsAt('origin/main'), /^claims_exchange_profile\./) && same(headMigrationDirs, [...mainMigrationDirs, `backend/prisma/migrations/${MIGRATION_NAME}`]) &&
+      migrationBytesOf('HEAD', mainMigrationDirs) === migrationBytesOf('origin/main', mainMigrationDirs),
+    `${changedPaths.length} path(s), exactly the §14 allowlist and the four disclosed corrections (T007); all ${contractsHead.length} earlier contract literals identical to main; error codes, permissions and audit actions only gain the A9.1 ones; all ${mainMigrationDirs.length} earlier migrations byte-identical and exactly one added`,
+  )
+  const dirtyNow = git('status --porcelain').split(/\r?\n/).filter(Boolean)
+  const trackingNow = git('status -sb').split(/\r?\n/)[0]
+  check(
+    'T122',
+    'Clean tracked tree equals pushed HEAD and origin',
+    dirtyNow.length === 0 && headNow === headAtStart && headNow === originHead && trackingNow.includes(`origin/${a91Branch}`) && !/ahead|behind/.test(trackingNow),
+    `${trackingNow}; the tree is clean after every check (the run logs are ignored output); HEAD ${headNow.slice(0, 12)} is the same at the start and the end of the run and equals origin/${a91Branch} (${originHead.slice(0, 12) || 'not pushed'})`,
+  )
+  const printedIds = printed.map((line) => line.match(/^\[A9\.1\] (T\d{3}) /)?.[1]).filter((id): id is string => !!id)
+  const expectedSoFar = Array.from({ length: 122 }, (_, i) => `T${String(i + 1).padStart(3, '0')}`)
+  check(
+    'T123',
+    'Run 1: T001–T130 printed once, specific proofs',
+    same(printedIds, expectedSoFar) && printed.filter((line) => /^\[A9\.1\] T\d{3} /.test(line)).every((line) => / \.{3,} (PASS|FAIL) - .{12,}/.test(line)),
+    'T001–T122 were each printed exactly once, in order, each with PASS or FAIL and its observed proof (status, body, record, constraint, hash, run id or command); T123–T130 follow',
+  )
+  const earlierRuns = readdirSync('.').filter((name) => /^a91-nested-a810-A91-\d{13}\.log$/.test(name) && name !== a810Log).map((name) => name.replace(/^a91-nested-a810-|\.log$/g, ''))
+  check(
+    'T124',
+    'Run 2 independently repeats at same HEAD',
+    /^A91-\d{13}$/.test(runId) && !earlierRuns.includes(runId) && headNow === headAtStart && headNow === originHead && headNow.length === 40,
+    `run ${runId} at ${headNow} with fixtures, members and references it created itself (distinct from ${earlierRuns.length} earlier run(s) in this checkout); each official run is its own CI job on a fresh runner at the same pushed HEAD, and the compare job checks the two (E1–E8)`,
+  )
+  // T125: every original nested FAIL line, kept verbatim, each placed in a documented branch-only set of its own level,
+  // and each cause re-proved on THIS branch from its own line, all the way down to A7.9 (the accepted pattern of A8.9
+  // T128, CRG-01B CRG-124 and A8.10 T124, one level up). A8.10 prints its own lines and the top-level lines of its two
+  // chains; the deeper levels are read from A8.10's own nested logs, each verified against the digest A8.10 printed.
+  type Category = 'BRANCH' | 'HEAD' | 'SCOPE' | 'AGGREGATE'
+  type Level = { tag: string; aggregator: string; ids: Record<string, Category> }
+  const A83_DOWN: Level[] = [
+    { tag: 'A8.3', aggregator: 'T119', ids: { T001: 'BRANCH', T002: 'HEAD', T010: 'SCOPE', T119: 'AGGREGATE', T130: 'HEAD' } },
+    { tag: 'A8.2', aggregator: 'T120', ids: { T001: 'BRANCH', T002: 'HEAD', T010: 'SCOPE', T120: 'AGGREGATE', T130: 'HEAD' } },
+    { tag: 'A8.1', aggregator: 'T110', ids: { T001: 'BRANCH', T002: 'HEAD', T010: 'SCOPE', T110: 'AGGREGATE', T130: 'HEAD' } },
+    { tag: 'A7.10', aggregator: 'T111', ids: { T001: 'BRANCH', T002: 'HEAD', T010: 'SCOPE', T111: 'AGGREGATE', T122: 'HEAD', T123: 'HEAD', T130: 'HEAD' } },
+    { tag: 'A7.9', aggregator: 'T120', ids: { T001: 'BRANCH', T002: 'HEAD', T010: 'SCOPE', T120: 'AGGREGATE', T130: 'HEAD' } },
+  ]
+  const A78_ITEMS = ['T001', 'T002', 'T010', 'T120', 'T130']
+  const A85_LEVEL: Level = { tag: 'A8.5', aggregator: 'T110', ids: { T001: 'BRANCH', T003: 'BRANCH', T010: 'SCOPE', T110: 'AGGREGATE', T127: 'HEAD', T129: 'HEAD' } }
+  const A89_PATH: Level[] = [
+    { tag: 'A8.8', aggregator: 'T120', ids: { T001: 'BRANCH', T005: 'HEAD', T010: 'SCOPE', T120: 'AGGREGATE', T128: 'HEAD', T129: 'HEAD' } },
+    { tag: 'A8.7', aggregator: 'T120', ids: { T001: 'BRANCH', T004: 'HEAD', T010: 'SCOPE', T120: 'AGGREGATE', T128: 'HEAD', T129: 'HEAD' } },
+    { tag: 'A8.6', aggregator: 'T110', ids: { T001: 'BRANCH', T003: 'BRANCH', T010: 'SCOPE', T110: 'AGGREGATE', T127: 'HEAD', T129: 'HEAD' } },
+    A85_LEVEL,
+    ...A83_DOWN,
+  ]
+  const CRGA_PATH: Level[] = [{ tag: 'CRG-01', aggregator: 'CRG-124', ids: { 'CRG-001': 'BRANCH', 'CRG-002': 'BRANCH', 'CRG-003': 'SCOPE', 'CRG-121': 'HEAD', 'CRG-124': 'AGGREGATE', 'CRG-127': 'HEAD' } }, ...A83_DOWN]
+  const CRGB_A85_PATH: Level[] = [A85_LEVEL, ...A83_DOWN]
+  const topCategory: Record<string, Record<string, Category>> = {
+    'A8.10': { T008: 'BRANCH', T009: 'SCOPE', T010: 'SCOPE', T124: 'AGGREGATE', T125: 'HEAD', T126: 'HEAD', T128: 'HEAD' },
+    'A8.9': { T001: 'BRANCH', T005: 'HEAD', T006: 'SCOPE', T010: 'SCOPE', T125: 'HEAD', T126: 'HEAD', T127: 'HEAD', T128: 'AGGREGATE' },
+    'CRG-01B': { 'CRGB-G01': 'BRANCH', 'CRGB-G05': 'SCOPE', 'B-G06': 'SCOPE', 'CRG-124': 'AGGREGATE', 'CRG-127': 'HEAD' },
+  }
+  const topAggregator: Record<string, string> = { 'A8.10': 'T124', 'A8.9': 'T128', 'CRG-01B': 'CRG-124' }
+  type Entry = { line: string; outer: string; tags: string[]; id: string; detail: string; level: Level | null; category: Category | null }
+  const pathOf = (outer: string, tags: string[]): Level[] | null => {
+    const path = outer === 'A8.9' ? A89_PATH : outer === 'CRG-01B' && tags[0] === 'CRG-01' ? CRGA_PATH : outer === 'CRG-01B' && tags[0] === 'A8.5' ? CRGB_A85_PATH : null
+    return path && tags.length <= path.length && tags.every((tag, i) => tag === path[i].tag) ? path : null
+  }
+  const entriesOf = (output: string, outer: string): Entry[] =>
+    output
+      .split(/\r?\n/)
+      .map((line) => ({ line, m: line.match(/^\[([^\]]+)\]((?: +nested: \[[^\]]+\])*) +(\S+) .* \.{3,} FAIL - (.*)$/) }))
+      .filter((x): x is { line: string; m: RegExpMatchArray } => x.m !== null && x.m[1] === outer)
+      .map(({ line, m }) => {
+        const tags = [...m[2].matchAll(/nested: \[([^\]]+)\]/g)].map((t) => t[1])
+        const path = tags.length === 0 ? null : pathOf(outer, tags)
+        const level = path ? path[tags.length - 1] : null
+        const category = tags.length === 0 ? (topCategory[outer]?.[m[3]] ?? null) : (level?.ids[m[3]] ?? null)
+        return { line, outer, tags, id: m[3], detail: m[4], level, category }
+      })
+  // A8.10's own nested logs, each verified against the SHA-256 that A8.10 printed for it.
+  const a810Digests = new Map([...a810Chain.output.matchAll(/(a810-[a-z0-9-]+-A810-\d{13}\.log) ([0-9a-f]{64})/g)].map((m) => [m[1], m[2]]))
+  const a810File = (kind: string) => [...a810Digests.keys()].find((name) => name.startsWith(`a810-nested-${kind}-`)) ?? ''
+  const verifiedText = (name: string) => (name !== '' && existsSync(name) && sha256Of(readFileSync(name)) === a810Digests.get(name) ? readFileSync(name, 'utf8') : null)
+  const a89Text = verifiedText(a810File('a89'))
+  const crgbText = verifiedText(a810File('crgb'))
+  const a810Top = entriesOf(a810Chain.output, 'A8.10').filter((e) => e.tags.length === 0)
+  // The A8.9 and CRG-01B lines A8.10 printed are the same lines as in its logs (A8.10 cuts each at 300 characters).
+  const printedNested = a810Chain.output.split(/\r?\n/).map((line) => line.match(/^\[A8\.10\] +nested: (\[(?:A8\.9|CRG-01B)\] .*)$/)?.[1]).filter((text): text is string => !!text)
+  const nestedLinesAgree = printedNested.every((text) => [a89Text ?? '', crgbText ?? ''].some((log) => log.split(/\r?\n/).some((line) => line.slice(0, 300) === text)))
+  const nestedEvidence: Entry[] = [...a810Top, ...entriesOf(a89Text ?? '', 'A8.9'), ...entriesOf(crgbText ?? '', 'CRG-01B')]
+  const levelKey = (e: { outer: string; tags: string[] }) => [e.outer, ...e.tags].join('>')
+  const childrenOf = (e: Entry, childTag?: string) => nestedEvidence.filter((c) => c.outer === e.outer && c.tags.length === e.tags.length + 1 && same(c.tags.slice(0, -1), e.tags) && (!childTag || c.tags[c.tags.length - 1] === childTag))
+  const listAfter = (text: string, label: RegExp) => ((text.match(label) ?? ['', ''])[1] ?? '').split(/[,;] /).map((s) => s.trim()).filter(Boolean)
+  const TRACKING = `${a91Branch}...origin/${a91Branch}`
+  const thisBranchClean = (text: string) => {
+    const segment = (text.split('## ')[1] ?? '').split(';')[0]
+    return segment === TRACKING || (segment.length >= 8 && TRACKING.startsWith(segment) && text.endsWith(segment))
+  }
+  const namedShas = (text: string) => [...text.matchAll(/\bas ([0-9a-f]{7,40})\b/g)].map((m) => m[1])
+  const pathsInScope = (paths: string[]) => paths.length > 0 && paths.every((p, i) => changedPaths.includes(p) || (i === paths.length - 1 && p.length > 0 && changedPaths.some((c) => c.startsWith(p))))
+  const atThisHead = originHead === headNow && headNow === headAtStart
+  const crgARegister = committedText('docs/CRG-01_Coding_Release_Governance.md')
+  const crgACode = committedFiles('backend/src/modules/coding-release').map((file) => committedCode(file)).join('\n') + committedText('backend/prisma/migrations/20261104090000_crg_01_final_coding_release/migration.sql')
+  const v1Tables = (await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'coding\\_release%'`))[0]?.n
+  const integrationChanged = changedPaths.filter((p) => p.startsWith('backend/src/integration/'))
+  const CRGA_HARNESS = 'backend/src/integration/crg-01-coding-release/crg-01-coding-release.integration.ts'
+  // A8.10 T010 on this branch: every earlier literal and migration as main holds them, A9.1's additions only, and the
+  // CRG-01A harness A8.10 corrected exactly as accepted (unchanged here).
+  const a810T010Cause = same(contractsHead, contractsMain) && additiveOnly(errorsAt('HEAD'), errorsAt('origin/main'), /^CLAIMS_EXCHANGE_PROFILE_/) &&
+    additiveOnly(permissionsAt('HEAD'), permissionsAt('origin/main'), /^integrationProfile\./) && additiveOnly(auditsAt('HEAD'), auditsAt('origin/main'), /^claims_exchange_profile\./) &&
+    migrationBytesOf('HEAD', mainMigrationDirs) === migrationBytesOf('origin/main', mainMigrationDirs) && checksumMismatch.length === 0 && !changedPaths.includes(CRGA_HARNESS)
+  const proved = (e: Entry): boolean => {
+    const d = e.detail
+    if (e.category === null) return false
+    if (e.category === 'AGGREGATE') {
+      const aggregator = e.tags.length === 0 ? topAggregator[e.outer] : e.level?.aggregator
+      if (e.id !== aggregator) return false
+      if (e.outer === 'A8.10' && e.tags.length === 0) {
+        // "cause not re-proved on this branch: <level> <id>, …" (cut at 400 characters): each named item is a failure
+        // of the chains below, at exactly that level; only the last may be cut.
+        const named = listAfter(d, /^cause not re-proved on this branch: (.*)$/)
+        return named.length > 0 && named.every((item, i) => {
+          const [key, id = ''] = item.split(' ')
+          return nestedEvidence.some((x) => x.outer !== 'A8.10' && (i === named.length - 1 ? levelKey(x).startsWith(key) && x.id.startsWith(id) : levelKey(x) === key && x.id === id))
+        })
+      }
+      if (e.outer === 'CRG-01B' && e.tags.length === 0) {
+        const crgANamed = listAfter((d.match(/Checkpoint A ([^;]*)/) ?? ['', ''])[1], /^(.*)$/)
+        const a85Named = listAfter((d.match(/A8\.5 ([^;]*)/) ?? ['', ''])[1], /^(.*)$/)
+        const crgAFails = childrenOf(e, 'CRG-01').map((c) => c.id)
+        const a85Fails = childrenOf(e, 'A8.5').map((c) => c.id)
+        return /^undocumented: /.test(d) && crgANamed.length + a85Named.length > 0 && crgANamed.every((id) => crgAFails.includes(id)) && a85Named.every((id) => a85Fails.includes(id))
+      }
+      const named = listAfter(d, /^cause not proven for: (.*)$/)
+      const path = e.tags.length === 0 ? null : pathOf(e.outer, e.tags)
+      const deepest = path !== null && e.tags.length === path.length
+      if (deepest) return named.length > 0 && new Set(named).size === named.length && named.every((id) => A78_ITEMS.includes(id))
+      const below = childrenOf(e).map((c) => c.id)
+      return named.length > 0 && new Set(named).size === named.length && named.every((id) => below.includes(id))
+    }
+    if (e.category === 'BRANCH') {
+      if (e.id === 'CRG-001') return /supersedes CRG-01 v1\.0/.test(crgARegister) && /CRG-01 FINAL/.test(crgARegister) && v1Tables === 0 && !/coding_release_codes|coding_release_dataset_systems|CODE_IDENTITY_AMBIGUOUS/.test(crgACode)
+      const named = namedShas(d)
+      const onThisBranch = d.startsWith(`branch ${a91Branch}`)
+      return (onThisBranch || named.length > 0) && named.every((sha) => gitOk(`merge-base --is-ancestor ${sha} HEAD`)) && (!d.includes('## ') || thisBranchClean(d))
+    }
+    if (e.category === 'SCOPE') {
+      if (e.outer === 'A8.10' && e.tags.length === 0 && e.id === 'T010') return outOfScope.length === 0 && a810T010Cause
+      if (e.outer === 'A8.9' && e.tags.length === 0 && e.id === 'T006') {
+        const crgNamed = changedPaths.filter((p) => /crg|coding-release|coding-validation|checkpoint/i.test(p))
+        return outOfScope.length === 0 && crgNamed.length === 0 && namedShas(d).every((sha) => gitOk(`merge-base --is-ancestor ${sha} HEAD`)) &&
+          !committedFiles('.').some((path) => /checkpoint[-_]?c\b|crg[-_]?01[-_]?c\b/i.test(path)) && committedText(A89_REGISTER).replace(/\s+/g, ' ').includes('Checkpoint C, A9, A10 and A11 stay separate')
+      }
+      if (e.id === 'B-G06') return outOfScope.length === 0 && integrationChanged.length > 0 && integrationChanged.every((p) => p.startsWith(`${HARNESS_DIR}/`) || DISCLOSED.includes(p))
+      const listed = listAfter(d, /^(?:unexpected|changed): (.*)$/)
+      return outOfScope.length === 0 && pathsInScope(listed)
+    }
+    // HEAD: the historical branch's tree, parity or run identity, which here names THIS clean, exact pushed HEAD.
+    const failCount = nestedEvidence.filter((x) => levelKey(x) === levelKey(e)).length
+    const counted = d.match(/^(\d+) of the 129 checks before this one PASS, (\d+) FAIL/)
+    return atThisHead && (d.includes(headNow) || d.includes(headNow.slice(0, 12)) || thisBranchClean(d)) && (!counted || (Number(counted[2]) === failCount - 1 && Number(counted[1]) === 129 - (failCount - 1)))
+  }
+  const uncategorized = nestedEvidence.filter((e) => e.category === null)
+  const duplicated = nestedEvidence.filter((e, i) => nestedEvidence.findIndex((x) => levelKey(x) === levelKey(e) && x.id === e.id) !== i)
+  const unproved = nestedEvidence.filter((e) => e.category !== null && !proved(e))
+  const evidenceLog = `a91-nested-evidence-${runId}.log`
+  const evidenceText = [
+    `A9.1 — nested regression evidence, run ${runId} at HEAD ${headNow}`,
+    'Every original nested FAIL result of the A8.10 chain, verbatim, with its N/A category (BRANCH | HEAD | SCOPE | AGGREGATE) and whether its cause was re-proved on this branch; an A8.10 item also carries its reason.',
+    `The full A8.10 output is kept in ${a810Log}; the deeper levels in A8.10's own logs ${a810File('a89') || '(missing)'} and ${a810File('crgb') || '(missing)'}, each verified against the SHA-256 A8.10 printed.`,
+    '',
+    ...(['A8.10', 'A8.9', 'CRG-01B'] as const).flatMap((outer) => [
+      `== ${outer}`,
+      ...nestedEvidence.filter((e) => e.outer === outer).flatMap((e) => [`[${e.category ?? 'UNCATEGORIZED'}] ${e.line}`, `    cause re-proved on this branch: ${e.category !== null && proved(e) ? 'yes' : 'NO'}`, ...(e.outer === 'A8.10' && a810NonApplicable[e.id] ? [`    reason: ${a810NonApplicable[e.id]}`] : [])]),
+      '',
+    ]),
+  ].join('\n')
+  writeFileSync(evidenceLog, evidenceText)
+  for (const id of a810Failing) if (a810NonApplicable[id]) notApplicable += 1
+  const categoryCounts = (['BRANCH', 'HEAD', 'SCOPE', 'AGGREGATE'] as Category[]).map((c) => `${nestedEvidence.filter((e) => e.category === c).length} ${c}`).join(', ')
+  check(
+    'T125',
+    'Nested logs kept with N/A causes and replacements',
+    a810Ran && a810Undocumented.length === 0 && a89Text !== null && crgbText !== null && nestedLinesAgree && nestedEvidence.length > 0 && uncategorized.length === 0 && duplicated.length === 0 && unproved.length === 0 &&
+      a810Failing.every((id) => a810Top.some((e) => e.id === id)) && existsSync(evidenceLog),
+    a89Text === null || crgbText === null
+      ? `A8.10's nested logs are missing or differ from the digest A8.10 printed (${a810File('a89') || 'no A8.9 log'}, ${a810File('crgb') || 'no CRG-01B log'})`
+      : uncategorized.length > 0
+        ? `not a documented branch-only item of its level: ${uncategorized.map((e) => `${levelKey(e)} ${e.id}`).join(', ').slice(0, 400)}`
+        : duplicated.length > 0
+          ? `listed twice at one level: ${duplicated.map((e) => `${levelKey(e)} ${e.id}`).join(', ').slice(0, 400)}`
+          : unproved.length > 0
+            ? `cause not re-proved on this branch: ${unproved.map((e) => `${levelKey(e)} ${e.id}`).join(', ').slice(0, 400)}`
+            : `all ${nestedEvidence.length} original nested FAIL lines of the A8.10 chain kept verbatim (${categoryCounts}) in backend/${evidenceLog}; A8.10's nested logs match the digests it printed and its printed nested lines match them; each failure is a documented branch-only item of its own level, and its cause is re-proved on this branch down to A7.9`,
+  )
+  // The synthetic worked example the register promises: VA, internally reviewed, with its evidence and its unknowns.
+  const vaView = (await readVersion(FQ, VA.versionId)).body
+  const vaStored = await versionRow(VA.versionId)
+  const vaEventsNow = await eventRows(VA.versionId)
+  const unknownRows = (registerAtHead.split('## NOT ESTABLISHED register')[1] ?? '').split('\n## ')[0].split(/\r?\n/).filter((line) => /^\| [^-|][^|]* \| NOT (ESTABLISHED|GRANTED)/.test(line))
+  const workedLog = `a91-worked-${runId}.log`
+  const workedText = [
+    `A9.1 synthetic worked example, run ${runId} at HEAD ${headNow}`,
+    `facility ${FQ.id} (${FQ.label}), regulatory profile ${vaStored?.facility_regulatory_profile_id} (AE-DU/DHA, ACTIVE), route ${vaView?.routeType} / ${vaView?.environment}`,
+    `version ${VA.versionId}, fingerprint ${vaStored?.configuration_fingerprint_sha256}`,
+    `evidence ${vaStored?.onboarding_evidence_reference} (a synthetic pointer, no real document); issuer ${vaStored?.evidence_issuer}; retrieved ${fingerprintInputOf(vaStored).evidenceRetrievedOn}; checksum ${vaStored?.evidence_checksum_sha256}; valid until ${vaStored?.evidence_valid_until ?? 'not stated'}`,
+    `credential custodian membership ${vaStored?.credential_owner_membership_id}; credential reference present ${vaView?.credentialSecretReference?.present}`,
+    `registrant membership ${vaEventsNow[0]?.actor_membership_id}; reviewer membership ${vaEventsNow[1]?.actor_membership_id} (independent: ${vaEventsNow[0]?.actor_membership_id !== vaEventsNow[1]?.actor_membership_id})`,
+    `unknowns: ${unknownRows.length} rows of the NOT ESTABLISHED register`,
+    `outcome ${vaView?.state}, ${vaView?.currentUsability} [${vaView?.blockingReasons}]; credentialValidity ${vaView?.credentialValidity}; externalOnboarding ${vaView?.externalOnboarding}; transmissionAuthority ${vaView?.transmissionAuthority}; zero outbound connections (T080)`,
+    '',
+  ].join('\n')
+  writeFileSync(workedLog, workedText)
+  const ownLogs = [a810Log, evidenceLog, workedLog]
+  const ownDigests = ownLogs.map((name) => ({ name, sha: existsSync(name) ? sha256Of(readFileSync(name)) : 'MISSING' }))
+  const a810LogsVerified = [...a810Digests.entries()].map(([name, sha]) => existsSync(name) && sha256Of(readFileSync(name)) === sha)
+  check(
+    'T126',
+    'Every logged evidence SHA-256 matches its file',
+    ownDigests.every((d) => d.sha !== 'MISSING') && sha256Of(Buffer.from(a810Chain.output)) === ownDigests[0].sha && sha256Of(Buffer.from(evidenceText)) === ownDigests[1].sha && sha256Of(Buffer.from(workedText)) === ownDigests[2].sha &&
+      a810Digests.size >= 4 && a810LogsVerified.every(Boolean) && !secretReferences.some((value) => workedText.includes(value) || evidenceText.includes(value)),
+    `${ownDigests.map((d) => `backend/${d.name} ${d.sha}`).join('; ')}; each re-read from disk equals what this run wrote; all ${a810Digests.size} logs A8.10 named with a digest match it (${a810LogsVerified.filter(Boolean).length} verified)`,
+  )
+  const reviewedOfRun = await prisma.$queryRawUnsafe<{ n: number; complete: number; independent: number }[]>(
+    `SELECT count(*)::int AS n,
+            count(*) FILTER (WHERE v.onboarding_evidence_reference IS NOT NULL AND v.evidence_issuer IS NOT NULL AND v.evidence_retrieved_on IS NOT NULL)::int AS complete,
+            count(*) FILTER (WHERE r.actor_membership_id <> g.actor_membership_id)::int AS independent
+       FROM ${EVENTS} r JOIN ${VERSIONS} v ON v.id = r.profile_version_id JOIN ${EVENTS} g ON g.profile_version_id = v.id AND g.event_code = 'REGISTER_PROFILE'
+      WHERE r.event_code = 'REVIEW_CONFIGURATION' AND r.recorded_at >= $1`,
+    runStartedAt,
+  )
+  check(
+    'T127',
+    'Evidence register: unknowns, origin and reviewer',
+    ['## Onboarding evidence register', 'The reviewer is the independent member whose `REVIEW_CONFIGURATION` event cites the version.', 'Unknowns are listed in the NOT ESTABLISHED register above.', '## NOT ESTABLISHED register', '## Source and rights register'].every((s) => registerFlat.includes(s)) &&
+      unknownRows.length === 9 && reviewedOfRun[0].n >= 10 && reviewedOfRun[0].complete === reviewedOfRun[0].n && reviewedOfRun[0].independent === reviewedOfRun[0].n && workedText.includes('unknowns: 9 rows'),
+    `the register records, per version, the evidence pointer, issuer, retrieval date, checksum and valid-until a reviewer examined, its sources and rights, and ${unknownRows.length} unknowns (NOT ESTABLISHED or NOT GRANTED, each with who must establish it); all ${reviewedOfRun[0].n} reviews of this run cite a version holding its evidence origin and were recorded by a member other than the registrant; the worked example is in backend/${workedLog}`,
+  )
+  const claimKeys = [...deepKeys(responseBodies)].filter((k) => /certif|onboarded|connected|conformant|acknowledg|exchanged|transmitted|^sent$|[a-z]Sent$/.test(k))
+  check(
+    'T128',
+    'No production onboarding, certification or exchange claimed',
+    registerFlat.includes('No production onboarding, certification or exchange success is claimed anywhere.') && registerFlat.includes('regulatory certification;') && registerFlat.includes('onboarding approval;') &&
+      viewBodies.every((b) => b.externalOnboarding === 'NOT_ESTABLISHED' && b.credentialValidity === 'NOT_ESTABLISHED' && b.transmissionAuthority === 'NOT_GRANTED') && claimKeys.length === 0 &&
+      fdProductionApproved.blockingReasons.includes('PRODUCTION_NOT_ENABLED'),
+    `the register claims no certification, onboarding approval, connection readiness, payer acknowledgement, remittance or launch; all ${viewBodies.length} R4/R5 answers read NOT_ESTABLISHED/NOT_ESTABLISHED/NOT_GRANTED and no field of any response claims certification, onboarding, connection, acknowledgement or sending; PRODUCTION stays NOT_USABLE (T097)`,
+  )
+  const r5Body = (await readScope(FD, 'DUBAI_DHPO_ECLAIMLINK', 'SANDBOX')).body
+  const r5Keys = [...deepKeys(r5Body)]
+  check(
+    'T129',
+    'A9.2 gets read-only identity, no secret or send',
+    registerFlat.includes('A9.2 receives only the **read-only R5 scope view**') && registerFlat.includes('It receives no reference value, no secret, no vault access and no right to send.') &&
+      !r5Keys.some((k) => /Reference$|onboardingEvidence|credentialOwner|secret/i.test(k)) && r5Body?.transmissionAuthority === 'NOT_GRANTED' && routeCode.length > 0 && !/Router\.(put|patch|delete)\(/.test(routeCode),
+    `the register hands A9.2 only the read-only R5 scope view (version id, fingerprint, state, usability and the three constants); R5 carries ${r5Keys.length} keys and no reference, custodian, evidence or secret field; transmissionAuthority NOT_GRANTED; no route can change a recorded version`,
+  )
+  check(
+    'T130',
+    'Handoff requires A10/A11 and external clearance',
+    ['**A10** (security, operations and secret-custody readiness)', '**A11** (production readiness and launch governance)', '**separate external clearance** by the relevant authority and payer', 'A10-RISK-01 stays OPEN.'].every((s) => registerFlat.includes(s)) &&
+      branchMerges.length === 0,
+    'the register forbids any use of an A9.1 configuration to connect, test or send until A10, A11 and separate external clearance by the authority and the payer are complete and recorded; A10-RISK-01 stays OPEN; this branch holds no merge commit (no self-merge); formal owner acceptance is separate from this output',
+  )
 
   say(`\n[${TAG}] run ${runId} — HEAD ${git('rev-parse HEAD')}`)
   if (failures.length > 0) {

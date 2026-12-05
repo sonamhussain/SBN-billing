@@ -92,6 +92,16 @@ How the corrections are bounded:
   declared ones, and that nothing else in either harness changed. A7.10 T100 needed no change, because it already reads
   A7.10's own merge tree.
 
+**Disclosed CI workflow change (head developer decision, 2026-12-05).** The CI database snapshot holds main's
+baseline. A9.1 is the first package tested on CI that adds a migration and permissions, so its first CI run stopped at
+`npm run db:status` with the A9.1 migration pending. The head developer decided to fix this inside this PR.
+`.github/workflows/regression.yml` adds two commands after the snapshot restore, before `npm run db:status`:
+- `npm run db:migrate:deploy` applies only the migrations the tested branch adds, as a deployment would.
+- `bootstrap-authz-dev.ts` (upsert only) grants the permissions the tested branch adds.
+
+On main both commands change nothing. Nothing is removed, and the snapshot itself is unchanged. A9.1 T007 proves that
+the workflow diff is exactly these two commands and their comment.
+
 There is no A9.2–A9.9 logic: no adapter mapping, eligibility network, XML/XSD/SOAP serialization, outbox, transport,
 inbox, retry worker or remittance.
 
