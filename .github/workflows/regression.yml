@@ -28,11 +28,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Two independent acceptance runs of the same suite at the same HEAD, each on its own fresh runner with its own
+  # database restored from the snapshot and its own empty memo folder. The compare job below checks them against each
+  # other (A9.1 contract v3 §13).
   regression:
     # Pull requests from forks never receive secrets, so they are skipped.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: regression (run ${{ matrix.run }})
     runs-on: ubuntu-24.04
     timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2]
     env:
       TZ: America/Los_Angeles
       EVENT: ${{ github.event_name }}
@@ -145,6 +153,18 @@ jobs:
           export SBN_MEMO_TOP="$SUITE"
           export SBN_MEMO_DIR="$RUNNER_TEMP/memo"
           mkdir -p "$SBN_MEMO_DIR"
+          ID="$RUNNER_TEMP/run-identity.txt"
+          {
+            echo "run=${{ matrix.run }}"
+            echo "suite=$SUITE"
+            echo "target=$TARGET_REF"
+            echo "head=$(git rev-parse HEAD)"
+            echo "runner=$RUNNER_NAME"
+            echo "job=${{ github.job }}-${{ matrix.run }} (workflow run ${{ github.run_id }}, attempt ${{ github.run_attempt }})"
+            echo "snapshotSha256=$(sha256sum "$GITHUB_WORKSPACE/ci-tools/tools/regression/ci-db.dump.enc" | cut -d' ' -f1)"
+            echo "memoStartEntries=$(find "$SBN_MEMO_DIR" -type f | wc -l)"
+            echo "startedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > "$ID"
           git rev-parse HEAD > "$SBN_MEMO_DIR/head.txt"
           chmod +x "$GITHUB_WORKSPACE/ci-tools/tools/regression/shim/npm"
           export PATH="$GITHUB_WORKSPACE/ci-tools/tools/regression/shim:$PATH"
@@ -166,7 +186,9 @@ jobs:
           MONITOR=$!
           set +e
           "$REAL_NPM" run "$SUITE" 2>&1 | tee "$RUNNER_TEMP/regression.log"
-          echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          EXIT=${PIPESTATUS[0]}
+          echo "exit=$EXIT" >> "$GITHUB_OUTPUT"
+          { echo "finishedAt=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "exit=$EXIT"; } >> "$ID"
           kill "$MONITOR"
           awk '{for(i=1;i<=NF;i++) if($i=="avail"){a=$(i+1); if(min==""||a+0<min+0){min=a; line=$0}}} END{print "lowest available memory: " line}' "$RUNNER_TEMP/resources.log"
 
@@ -176,21 +198,77 @@ jobs:
 
       - name: Summary
         if: always()
-        run: node ci-tools/tools/regression/ci-summary.mjs "$RUNNER_TEMP/regression.log" "$RUNNER_TEMP/memo" sbn-billing/backend >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "### Run ${{ matrix.run }}" >> "$GITHUB_STEP_SUMMARY"
+          node ci-tools/tools/regression/ci-summary.mjs "$RUNNER_TEMP/regression.log" "$RUNNER_TEMP/memo" sbn-billing/backend >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload the logs and the memo manifest
+      # One evidence folder per run, with the SHA-256 of every file in it, so the compare job (and anyone who downloads
+      # the artifact) can verify that nothing was changed after the run.
+      - name: Evidence folder with SHA-256 of every file
+        if: always()
+        run: |
+          E="$RUNNER_TEMP/evidence"
+          mkdir -p "$E/backend-logs"
+          cp sbn-billing/backend/*.log "$E/backend-logs/" 2>/dev/null || true
+          [ -d "$RUNNER_TEMP/memo" ] && cp -r "$RUNNER_TEMP/memo" "$E/memo"
+          for f in regression.log server.log resources.log kernel-oom.log run-identity.txt; do
+            [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$E/$f"
+          done
+          (cd "$E" && find . -type f ! -name SHA256SUMS.txt | sed 's|^\./||' | LC_ALL=C sort | xargs -d '\n' sha256sum > SHA256SUMS.txt)
+          echo "$(wc -l < "$E/SHA256SUMS.txt") files in the evidence folder"
+
+      - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: regression-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            sbn-billing/backend/*.log
-            ${{ runner.temp }}/memo
-            ${{ runner.temp }}/regression.log
-            ${{ runner.temp }}/server.log
-            ${{ runner.temp }}/resources.log
-            ${{ runner.temp }}/kernel-oom.log
+          name: regression-${{ github.run_id }}-${{ github.run_attempt }}-run${{ matrix.run }}
+          path: ${{ runner.temp }}/evidence
           retention-days: 90
 
       - name: Result
         run: test "${{ steps.run.outputs.exit }}" = "0"
+
+  # Checks the two runs against each other: same HEAD, complete and unaltered evidence, empty memo at start, the
+  # top-level suite never replayed, every replay backed by an identical real execution, identical per-test verdicts.
+  compare:
+    needs: regression
+    if: always() && needs.regression.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout the regression tools
+        uses: actions/checkout@v4
+        with:
+          path: ci-tools
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+
+      - name: Download both runs' evidence
+        uses: actions/download-artifact@v4
+        with:
+          pattern: regression-${{ github.run_id }}-${{ github.run_attempt }}-run*
+          path: runs
+
+      - name: Compare run 1 and run 2
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set +e
+          node ci-tools/tools/regression/ci-compare.mjs \
+            "runs/regression-${{ github.run_id }}-${{ github.run_attempt }}-run1" \
+            "runs/regression-${{ github.run_id }}-${{ github.run_attempt }}-run2" \
+            $EXPECTED_HEAD > compare-report.md
+          STATUS=$?
+          cat compare-report.md >> "$GITHUB_STEP_SUMMARY"
+          cat compare-report.md
+          exit $STATUS
+
+      - name: Upload the comparison report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: regression-${{ github.run_id }}-${{ github.run_attempt }}-compare
+          path: compare-report.md
+          retention-days: 90
