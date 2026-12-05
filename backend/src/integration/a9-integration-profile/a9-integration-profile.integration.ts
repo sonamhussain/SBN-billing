@@ -2229,6 +2229,8 @@ async function main() {
     T008: "A8.10 'One clean branch from main, remote parity' requires the A8.10 feature branch and its origin; THIS branch's clean tree, base and parity are proved by T005 and T122 here",
     T009: "A8.10 'Diff: tests and docs only, no runtime' applies A8.10's own allowlist (its harness and register); A9.1 legitimately adds its module, migration, routes, panel, harness and register (T007 here)",
     T010: "A8.10 'Earlier owners, literals and migrations unchanged' compares error codes, permissions, audit codes and migrations with main and requires A8.10's own CRG-01A correction hunks; A9.1 adds its own codes, permissions, audit action and one migration, additively, and leaves every earlier literal, migration and the corrected CRG-01A harness unchanged (T121 and T125 here)",
+    T071: "A8.10 'A8.1–A8.9 migrations unchanged; count known' requires main's migration count and A8.9's migration as the newest; A9.1 adds exactly one migration after it, and every A8 and earlier migration stays byte-identical to main with its applied checksum (T003 and T115 here)",
+    T117: "A8.10 'Frontend lint; no UI change needed' requires a branch with no frontend file; A9.1 adds its panel and one registry line, and the frontend lint and build pass (T113 and T114 here)",
     T124: "A8.10 'Raw nested failures kept, categorized, replaced' re-proves each nested cause against the A8.10 branch; here every one is re-proved on this branch, down to A7.9 (T125)",
     T125: "A8.10 'Independent complete run at exact pushed HEAD' requires 124 passing checks before it and HEAD = origin/feature/a8-10-…; THIS run's identity is proved by T123 and T124 here",
     T126: "A8.10 'Second run at the SAME pushed HEAD' compares HEAD with origin/feature/a8-10-…; THIS branch's parity is proved by T122 and T124 here",
@@ -2410,8 +2412,8 @@ async function main() {
   const CRGA_PATH: Level[] = [{ tag: 'CRG-01', aggregator: 'CRG-124', ids: { 'CRG-001': 'BRANCH', 'CRG-002': 'BRANCH', 'CRG-003': 'SCOPE', 'CRG-121': 'HEAD', 'CRG-124': 'AGGREGATE', 'CRG-127': 'HEAD' } }, ...A83_DOWN]
   const CRGB_A85_PATH: Level[] = [A85_LEVEL, ...A83_DOWN]
   const topCategory: Record<string, Record<string, Category>> = {
-    'A8.10': { T008: 'BRANCH', T009: 'SCOPE', T010: 'SCOPE', T124: 'AGGREGATE', T125: 'HEAD', T126: 'HEAD', T128: 'HEAD' },
-    'A8.9': { T001: 'BRANCH', T005: 'HEAD', T006: 'SCOPE', T010: 'SCOPE', T125: 'HEAD', T126: 'HEAD', T127: 'HEAD', T128: 'AGGREGATE' },
+    'A8.10': { T008: 'BRANCH', T009: 'SCOPE', T010: 'SCOPE', T071: 'SCOPE', T117: 'SCOPE', T124: 'AGGREGATE', T125: 'HEAD', T126: 'HEAD', T128: 'HEAD' },
+    'A8.9': { T001: 'BRANCH', T005: 'HEAD', T006: 'SCOPE', T010: 'SCOPE', T125: 'HEAD', T126: 'HEAD', T127: 'SCOPE', T128: 'AGGREGATE' },
     'CRG-01B': { 'CRGB-G01': 'BRANCH', 'CRGB-G05': 'SCOPE', 'B-G06': 'SCOPE', 'CRG-124': 'AGGREGATE', 'CRG-127': 'HEAD' },
   }
   const topAggregator: Record<string, string> = { 'A8.10': 'T124', 'A8.9': 'T128', 'CRG-01B': 'CRG-124' }
@@ -2445,7 +2447,7 @@ async function main() {
   const nestedEvidence: Entry[] = [...a810Top, ...entriesOf(a89Text ?? '', 'A8.9'), ...entriesOf(crgbText ?? '', 'CRG-01B')]
   const levelKey = (e: { outer: string; tags: string[] }) => [e.outer, ...e.tags].join('>')
   const childrenOf = (e: Entry, childTag?: string) => nestedEvidence.filter((c) => c.outer === e.outer && c.tags.length === e.tags.length + 1 && same(c.tags.slice(0, -1), e.tags) && (!childTag || c.tags[c.tags.length - 1] === childTag))
-  const listAfter = (text: string, label: RegExp) => ((text.match(label) ?? ['', ''])[1] ?? '').split(/[,;] /).map((s) => s.trim()).filter(Boolean)
+  const listAfter = (text: string, label: RegExp) => ((text.match(label) ?? ['', ''])[1] ?? '').split(/[,;] /).map((s) => s.trim().replace(/[,;]$/, '')).filter(Boolean)
   const TRACKING = `${a91Branch}...origin/${a91Branch}`
   const thisBranchClean = (text: string) => {
     const segment = (text.split('## ')[1] ?? '').split(';')[0]
@@ -2497,10 +2499,27 @@ async function main() {
       if (e.id === 'CRG-001') return /supersedes CRG-01 v1\.0/.test(crgARegister) && /CRG-01 FINAL/.test(crgARegister) && v1Tables === 0 && !/coding_release_codes|coding_release_dataset_systems|CODE_IDENTITY_AMBIGUOUS/.test(crgACode)
       const named = namedShas(d)
       const onThisBranch = d.startsWith(`branch ${a91Branch}`)
-      return (onThisBranch || named.length > 0) && named.every((sha) => gitOk(`merge-base --is-ancestor ${sha} HEAD`)) && (!d.includes('## ') || thisBranchClean(d))
+      // A line that names this branch and is cut inside its tracking text ("## feature") still names this branch.
+      const cutInTracking = onThisBranch && /## [^;]*$/.test(d) && TRACKING.startsWith(d.split('## ').pop() ?? '-')
+      return (onThisBranch || named.length > 0) && named.every((sha) => gitOk(`merge-base --is-ancestor ${sha} HEAD`)) && (!d.includes('## ') || thisBranchClean(d) || cutInTracking)
     }
     if (e.category === 'SCOPE') {
       if (e.outer === 'A8.10' && e.tags.length === 0 && e.id === 'T010') return outOfScope.length === 0 && a810T010Cause
+      if (e.outer === 'A8.10' && e.tags.length === 0 && e.id === 'T071') {
+        // Exactly A9.1's migration after main's, every earlier one byte-identical and applied with its committed checksum.
+        return outOfScope.length === 0 && same(headMigrationDirs, [...mainMigrationDirs, `backend/prisma/migrations/${MIGRATION_NAME}`]) &&
+          migrationBytesOf('HEAD', mainMigrationDirs) === migrationBytesOf('origin/main', mainMigrationDirs) && checksumMismatch.length === 0 && appliedChecksums.length === headMigrationDirs.length
+      }
+      if (e.outer === 'A8.10' && e.tags.length === 0 && e.id === 'T117') {
+        // The only frontend paths are A9.1's panel and its registry line, and the lint A8.10 ran passes here too.
+        const frontendChanged = changedPaths.filter((p) => p.startsWith('frontend/'))
+        return outOfScope.length === 0 && lint.ok && /^frontend lint clean/.test(d) && frontendChanged.length > 0 && frontendChanged.every((p) => p.startsWith(`${FE_DIR}/`) || ALLOWED.includes(p))
+      }
+      if (e.outer === 'A8.9' && e.tags.length === 0 && e.id === 'T127') {
+        // A8.9's own allowlist; here: this branch's clean tree, A9.1's allowlist, and only the disclosed earlier-suite edits.
+        return outOfScope.length === 0 && atThisHead && thisBranchClean(d) && /the tree is clean after every check/.test(d) &&
+          integrationChanged.every((p) => p.startsWith(`${HARNESS_DIR}/`) || DISCLOSED.includes(p))
+      }
       if (e.outer === 'A8.9' && e.tags.length === 0 && e.id === 'T006') {
         const crgNamed = changedPaths.filter((p) => /crg|coding-release|coding-validation|checkpoint/i.test(p))
         return outOfScope.length === 0 && crgNamed.length === 0 && namedShas(d).every((sha) => gitOk(`merge-base --is-ancestor ${sha} HEAD`)) &&
