@@ -1150,11 +1150,18 @@ async function main() {
   await grantPartial(['integrationProfile.read', 'integrationProfile.register', 'integrationProfile.review'])
   const noSuspend = await suspend(FQ, VA.versionId, suspension(lastEventOf(VA), 'SECURITY_CONCERN'), PT.who)
   await grantPartial([])
+  const nothingWritten34 = same(await counts(), before34)
+  // The synthetic partial role exists only for T033 and T034 and is removed before anything else runs: no later check,
+  // and no earlier suite of the nested chain (A8.7–A8.9 T023 count every SYNTHETIC_ role), may see it.
+  await prisma.membershipRole.deleteMany({ where: { roleId: partialRole.id } })
+  await prisma.rolePermission.deleteMany({ where: { roleId: partialRole.id } })
+  await prisma.role.delete({ where: { id: partialRole.id } })
+  const syntheticRolesLeft = await prisma.role.count({ where: { code: { startsWith: 'SYNTHETIC_' } } })
   check(
     'T034',
     'Missing review/suspend permission gives 403',
-    noReview.status === 403 && noSuspend.status === 403 && same(await counts(), before34),
-    `without review: R2 ${noReview.status}; without suspend: R3 ${noSuspend.status}; each permission is judged on its own; nothing written`,
+    noReview.status === 403 && noSuspend.status === 403 && nothingWritten34 && syntheticRolesLeft === 0,
+    `without review: R2 ${noReview.status}; without suspend: R3 ${noSuspend.status}; each permission is judged on its own; nothing written; the synthetic partial role is removed (${syntheticRolesLeft} SYNTHETIC_ role(s) left)`,
   )
   const before35 = await counts()
   const foreign = [
@@ -2610,14 +2617,14 @@ async function main() {
       unknownRows.length === 9 && reviewedOfRun[0].n >= 10 && reviewedOfRun[0].complete === reviewedOfRun[0].n && reviewedOfRun[0].independent === reviewedOfRun[0].n && workedText.includes('unknowns: 9 rows'),
     `the register records, per version, the evidence pointer, issuer, retrieval date, checksum and valid-until a reviewer examined, its sources and rights, and ${unknownRows.length} unknowns (NOT ESTABLISHED or NOT GRANTED, each with who must establish it); all ${reviewedOfRun[0].n} reviews of this run cite a version holding its evidence origin and were recorded by a member other than the registrant; the worked example is in backend/${workedLog}`,
   )
-  const claimKeys = [...deepKeys(responseBodies)].filter((k) => /certif|onboarded|connected|conformant|acknowledg|exchanged|transmitted|^sent$|[a-z]Sent$/.test(k))
+  const claimKeys = [...deepKeys(responseBodies)].filter((k) => /[Cc]ertified|[Cc]ertification|[Oo]nboarded|[Cc]onnected|[Cc]onformant|[Aa]cknowledg|[Ee]xchanged|[Tt]ransmitted|^sent$|[a-z]Sent$/.test(k))
   check(
     'T128',
     'No production onboarding, certification or exchange claimed',
     registerFlat.includes('No production onboarding, certification or exchange success is claimed anywhere.') && registerFlat.includes('regulatory certification;') && registerFlat.includes('onboarding approval;') &&
       viewBodies.every((b) => b.externalOnboarding === 'NOT_ESTABLISHED' && b.credentialValidity === 'NOT_ESTABLISHED' && b.transmissionAuthority === 'NOT_GRANTED') && claimKeys.length === 0 &&
       fdProductionApproved.blockingReasons.includes('PRODUCTION_NOT_ENABLED'),
-    `the register claims no certification, onboarding approval, connection readiness, payer acknowledgement, remittance or launch; all ${viewBodies.length} R4/R5 answers read NOT_ESTABLISHED/NOT_ESTABLISHED/NOT_GRANTED and no field of any response claims certification, onboarding, connection, acknowledgement or sending; PRODUCTION stays NOT_USABLE (T097)`,
+    `the register claims no certification, onboarding approval, connection readiness, payer acknowledgement, remittance or launch; all ${viewBodies.length} R4/R5 answers read NOT_ESTABLISHED/NOT_ESTABLISHED/NOT_GRANTED and ${claimKeys.length === 0 ? 'no field of any response claims certification, onboarding, connection, acknowledgement or sending' : `claim-like field(s): ${claimKeys.join(', ')}`}; PRODUCTION stays NOT_USABLE (T097)`,
   )
   const r5Body = (await readScope(FD, 'DUBAI_DHPO_ECLAIMLINK', 'SANDBOX')).body
   const r5Keys = [...deepKeys(r5Body)]
