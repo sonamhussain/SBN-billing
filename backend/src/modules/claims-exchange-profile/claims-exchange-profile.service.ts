@@ -93,9 +93,11 @@ const REFUSAL_CODE: Record<Exclude<Admission, { ok: true }>['refusal'], ProfileE
   NOT_INDEPENDENT: 'CLAIMS_EXCHANGE_PROFILE_NOT_INDEPENDENT',
 }
 
-// A serialization failure, a deadlock or a competing writer's unique sequence: retried on a fresh transaction.
+// A serialization failure, a deadlock or a competing writer's unique sequence: retried on a fresh transaction. A 40001
+// raised at COMMIT reaches here from the pg driver adapter as a DriverAdapterError of kind TransactionWriteConflict.
 const isRetryable = (error: unknown) =>
   (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) ||
+  (error instanceof Error && error.name === 'DriverAdapterError' && (error.cause as { kind?: unknown } | undefined)?.kind === 'TransactionWriteConflict') ||
   (error instanceof Error && /could not serialize access|40001|deadlock detected|40P01|duplicate key value violates unique constraint|23505/.test(error.message))
 
 // A lost connection or transaction leaves the outcome unknown: never written again blindly.

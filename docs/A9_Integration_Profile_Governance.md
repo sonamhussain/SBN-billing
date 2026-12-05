@@ -102,6 +102,24 @@ baseline. A9.1 is the first package tested on CI that adds a migration and permi
 On main both commands change nothing. Nothing is removed, and the snapshot itself is unchanged. A9.1 T007 proves that
 the workflow diff is exactly these two commands and their comment.
 
+**Disclosed A3.4 retry correction (head developer decision, 2026-12-05).** In an official CI run of this branch
+(47549091843, attempt 2, run 2) A3.4's own concurrency script (`npm run test:a3:concurrency`) saw one of ten concurrent
+SUPERSEDES requests end in a raw `DriverAdapterError: TransactionWriteConflict` instead of a safe typed result. Postgres
+raised the serialization failure (SQLSTATE 40001) at COMMIT; the pg driver adapter surfaces that as a
+`DriverAdapterError` of kind `TransactionWriteConflict`, not as Prisma's P2034, and A3.4's retry recognized only P2034.
+The failure cascaded through every nested suite above A3.10. It is not caused by A9.1. The head developer decided to
+correct it inside this PR, disclosed here.
+- `backend/src/modules/rule-source-relationship/rule-source-relationship.service.ts`: `isSerializationConflict` also
+  recognizes that adapter error (by its name and kind), and is exported so that its behaviour can be judged. Nothing
+  else in A3.4 changes: the bounded retry, its three attempts and its typed refusal are as accepted.
+- A9.1 T007 proves the change line-exact and judges the predicate on the real error classes: the adapter's
+  `TransactionWriteConflict` and Prisma's P2034 are conflicts; another adapter error kind, P2002 and a plain error with
+  the same message are not.
+- The A9.1 module's own retry predicate had the same gap and recognizes the same error; A9.1 T068 raises that exact
+  error class inside a registration and proves one retry, one version and one REGISTER.
+- Other modules with a SERIALIZABLE retry are not changed by this PR; whether they need the same recognition is a
+  separate decision of the head developer.
+
 There is no A9.2–A9.9 logic: no adapter mapping, eligibility network, XML/XSD/SOAP serialization, outbox, transport,
 inbox, retry worker or remittance.
 

@@ -49,8 +49,13 @@ function isUniqueConstraintViolation(error: unknown): boolean {
 // Postgres serialization failure under SERIALIZABLE isolation (concurrent SUPERSEDES writes
 // whose cycle checks raced each other) — Prisma surfaces this as P2034. Never let it escape
 // as a raw 500; retry the whole transaction a bounded number of times instead.
-function isSerializationConflict(error: unknown): boolean {
-  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034'
+// Disclosed correction (2026-12-05): a serialization failure raised at COMMIT reaches here from the pg driver adapter
+// as a DriverAdapterError of kind TransactionWriteConflict (the same SQLSTATE 40001), not as P2034.
+export function isSerializationConflict(error: unknown): boolean {
+  return (
+    (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') ||
+    (error instanceof Error && error.name === 'DriverAdapterError' && (error.cause as { kind?: unknown } | undefined)?.kind === 'TransactionWriteConflict')
+  )
 }
 
 const MAX_SUPERSEDES_RETRIES = 3

@@ -7,6 +7,9 @@ import { prisma } from '../../shared/database/prisma.ts'
 import { auth } from '../../shared/auth/auth.ts'
 import { callApi, extractCookieHeader } from '../a1-foundation/integration.http.ts'
 import { clearConcurrencyProbes, setConcurrencyProbe } from '../../shared/testing/concurrency-probe.ts'
+import { DriverAdapterError } from '@prisma/driver-adapter-utils'
+import { Prisma } from '../../../generated/prisma/client.ts'
+import { isSerializationConflict } from '../../modules/rule-source-relationship/rule-source-relationship.service.ts'
 import { canonicalConfigurationText, configurationFingerprint, type FingerprintInput } from '../../modules/claims-exchange-profile/claims-exchange-profile.fingerprint.ts'
 import {
   NAMESPACES,
@@ -160,7 +163,8 @@ const ALLOWED = [
 const A89_HARNESS = 'backend/src/integration/a8-exception-closure/a8-exception-closure.integration.ts'
 const A810_HARNESS = 'backend/src/integration/a8-phase-closure/a8-phase-closure.integration.ts'
 const CI_WORKFLOW = '.github/workflows/regression.yml'
-const DISCLOSED = [REPLAY_SCRIPT, A89_HARNESS, A810_HARNESS, CI_WORKFLOW]
+const A34_SERVICE = 'backend/src/modules/rule-source-relationship/rule-source-relationship.service.ts'
+const DISCLOSED = [REPLAY_SCRIPT, A89_HARNESS, A810_HARNESS, CI_WORKFLOW, A34_SERVICE]
 // The packet's vocabulary (§2), copied here from the approved packet v3 so that the code is judged against it.
 const PACKET = {
   routeTypes: ['DUBAI_DHPO_ECLAIMLINK', 'CONTROLLED_SYNTHETIC'],
@@ -227,13 +231,13 @@ function failEveryTime(probe: string, message: string) {
   return state
 }
 
-// A probe that fails exactly once.
-function failOnce(probe: string, message: string) {
+// A probe that fails exactly once (with a message, or with the exact error a driver raises).
+function failOnce(probe: string, failure: string | Error) {
   clearConcurrencyProbes()
   const state = { reached: 0 }
   setConcurrencyProbe(probe, async () => {
     state.reached += 1
-    throw new Error(message)
+    throw typeof failure === 'string' ? new Error(failure) : failure
   })
   return state
 }
@@ -450,6 +454,25 @@ async function main() {
     removed: workflowDiff.removed.length,
     added: workflowDiff.added.length,
   })
+  // A3.4 (head developer decision, 2026-12-05): its SERIALIZABLE retry also recognizes the 40001 the pg adapter raises at
+  // COMMIT; exactly that predicate changes (and is exported), and it is judged on the error classes themselves.
+  const writeConflict = new DriverAdapterError({ kind: 'TransactionWriteConflict' })
+  const a34Behaviour = [
+    isSerializationConflict(writeConflict) === true,
+    isSerializationConflict(new Prisma.PrismaClientKnownRequestError('serialization failure', { code: 'P2034', clientVersion: Prisma.prismaVersion.client })) === true,
+    isSerializationConflict(new DriverAdapterError({ kind: 'TableDoesNotExist', table: 'x' })) === false,
+    isSerializationConflict(new Prisma.PrismaClientKnownRequestError('unique', { code: 'P2002', clientVersion: Prisma.prismaVersion.client })) === false,
+    isSerializationConflict(new Error('TransactionWriteConflict')) === false,
+  ]
+  const a34Exact = correctionExact(
+    A34_SERVICE,
+    [
+      ['function isSerializationConflict(error: unknown): boolean {', 'export function isSerializationConflict(error: unknown): boolean {'],
+      ["  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034'", "    (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') ||"],
+    ],
+    ['  return (', "    (error instanceof Error && error.name === 'DriverAdapterError' && (error.cause as { kind?: unknown } | undefined)?.kind === 'TransactionWriteConflict')", '  )'],
+  )
+  corrections.push({ file: A34_SERVICE, ...a34Exact, ok: a34Exact.ok && a34Behaviour.every(Boolean) })
   const appDiff = gitArgs(['diff', 'origin/main...HEAD', '--', ':(top)backend/src/app.ts'])
   const addedAppLines = appDiff.split(/\r?\n/).filter((l) => /^\+[^+]/.test(l) && l.trim() !== '+')
   const removedAppLines = appDiff.split(/\r?\n/).filter((l) => /^-[^-]/.test(l))
@@ -459,7 +482,7 @@ async function main() {
     changedPaths.length > 0 && outOfScope.length === 0 && laterDomain.length === 0 && removedAppLines.length === 0 &&
       addedAppLines.filter((l) => /app\.use\(/.test(l)).length === 1 && addedAppLines.some((l) => /app\.use\('\/api\/facilities', claimsExchangeProfileRouter\)/.test(l)) && corrections.every((c) => c.ok),
     outOfScope.length + laterDomain.length === 0
-      ? `${changedPaths.length} path(s): the A9.1 module, panel, harness, migration and register, the §14 additive lines and the four disclosed corrections, each exactly as declared (${corrections.map((c) => `${c.file.split('/').pop()} −${c.removed}/+${c.added} code line(s) ${c.ok ? 'exact' : 'NOT AS DECLARED'}`).join('; ')}); app.ts gains exactly one router and loses nothing; no adapter, eligibility network, XML, outbox, transport, inbox, retry worker or remittance path`
+      ? `${changedPaths.length} path(s): the A9.1 module, panel, harness, migration and register, the §14 additive lines and the five disclosed corrections, each exactly as declared (A3.4's retry predicate also judged on the real error classes) (${corrections.map((c) => `${c.file.split('/').pop()} −${c.removed}/+${c.added} code line(s) ${c.ok ? 'exact' : 'NOT AS DECLARED'}`).join('; ')}); app.ts gains exactly one router and loses nothing; no adapter, eligibility network, XML, outbox, transport, inbox, retry worker or remittance path`
       : `unexpected: ${[...new Set([...outOfScope, ...laterDomain])].join(', ').slice(0, 300)}`,
   )
   const migrationDirsAt = (ref: string) => git(`ls-tree -d --name-only --full-tree ${ref} backend/prisma/migrations/`).split(/\r?\n/).filter((line) => /\/\d{14}_/.test(line))
@@ -1728,17 +1751,23 @@ async function main() {
     `over every stored version: ${crossBinding[0].n} bound to another facility's regulatory profile, ${crossEvents[0].n} events outside their version's scope, ${crossSupersedes[0].n} successors of another scope's version; naming another facility's version as predecessor ${foreignPredecessor.status} ${errorCode(foreignPredecessor.body)}, nothing written (the direct-SQL forms: T042, T048)`,
   )
   const F68 = await makeFacility('bounded-retry', [DUBAI])
+  const F68c = await makeFacility('commit-conflict', [DUBAI])
   const deadlocks = failEveryTime('claimsExchangeProfile.inserted', 'deadlock detected')
   const deadlocked = await registerProfile(F68.id, registration(), REG.id)
   const uniqueOnce = failOnce('claimsExchangeProfile.inserted', 'duplicate key value violates unique constraint "claims_exchange_profile_events_sequence_key"')
   const afterUnique = await registerProfile(F68.id, registration(), REG.id)
+  // A 40001 raised at COMMIT reaches the service from the pg driver adapter as this exact error class, not as P2034.
+  const commitConflict = failOnce('claimsExchangeProfile.inserted', new DriverAdapterError({ kind: 'TransactionWriteConflict' }))
+  const afterCommitConflict = await registerProfile(F68c.id, registration(), REG.id)
   clearConcurrencyProbes()
   check(
     'T068',
     'Retry bounded on 40001/deadlock/unique conflict',
     deadlocks.reached === 3 && deadlocked.ok === false && deadlocked.code === 'CLAIMS_EXCHANGE_PROFILE_CONFLICT' && uniqueOnce.reached === 1 && afterUnique.ok && same(await scopeCount(F68), { v: 1, e: 1 }) &&
+      commitConflict.reached === 1 && afterCommitConflict.ok && same(await scopeCount(F68c), { v: 1, e: 1 }) &&
+      /error\.name === 'DriverAdapterError' && \(error\.cause as \{ kind\?: unknown \} \| undefined\)\?\.kind === 'TransactionWriteConflict'/.test(serviceCode) &&
       /const MAX_ATTEMPTS = 3/.test(serviceCode) && /could not serialize access\|40001\|deadlock detected\|40P01\|duplicate key value violates unique constraint\|23505/.test(serviceCode),
-    `a deadlock on every attempt: exactly ${deadlocks.reached} fresh transactions, then 409 CONFLICT with nothing written; one unique-sequence collision: retried once on a fresh snapshot, one version and one REGISTER (40001: T054); three attempts at most`,
+    `a deadlock on every attempt: exactly ${deadlocks.reached} fresh transactions, then 409 CONFLICT with nothing written; one unique-sequence collision: retried once on a fresh snapshot, one version and one REGISTER; the pg adapter's TransactionWriteConflict (40001 at COMMIT): retried once, one version and one REGISTER (40001 in a statement: T054); three attempts at most`,
   )
   const F69a = await makeFacility('lost-after-commit', [DUBAI])
   const F69b = await makeFacility('lost-before-commit', [DUBAI])
@@ -2040,10 +2069,12 @@ async function main() {
   const dirsOf = (phase: string) => moduleDirs.filter((dir) => modulePhase(dir.split('/').pop() ?? '') === phase)
   const phaseProof = (phase: string) => {
     const changedTables = changedOwnerTables(phase)
-    const changedDirs = ownerPathsChanged(dirsOf(phase))
+    // A disclosed correction inside an owner directory is proved line-exact by T007, not here.
+    const changedDirs = ownerPathsChanged(dirsOf(phase)).filter((p) => !DISCLOSED.includes(p))
+    const disclosedHere = ownerPathsChanged(dirsOf(phase)).filter((p) => DISCLOSED.includes(p))
     return {
       ok: tablesOf(phase).length > 0 && dirsOf(phase).length > 0 && changedTables.length === 0 && changedDirs.length === 0 && unmapped.length === 0,
-      text: `${tablesOf(phase).length} ${phase} tables byte-identical to the start of the run${changedTables.length ? ` — CHANGED: ${changedTables.join(', ')}` : ''}; ${changedDirs.length ? `changed paths: ${changedDirs.join(', ')}` : `none of the ${dirsOf(phase).length} ${phase} module directories changed`}${unmapped.length ? `; unmapped tables: ${unmapped.join(', ')}` : ''}`,
+      text: `${tablesOf(phase).length} ${phase} tables byte-identical to the start of the run${changedTables.length ? ` — CHANGED: ${changedTables.join(', ')}` : ''}; ${changedDirs.length ? `changed paths: ${changedDirs.join(', ')}` : `none of the ${dirsOf(phase).length} ${phase} module directories changed${disclosedHere.length ? ` apart from the disclosed correction of ${disclosedHere.map((p) => p.split('/').pop()).join(', ')} (T007)` : ''}`}${unmapped.length ? `; unmapped tables: ${unmapped.join(', ')}` : ''}`,
     }
   }
   const rolePermissions = await prisma.$queryRawUnsafe<{ role: string; perms: string[] }[]>(
@@ -2081,8 +2112,8 @@ async function main() {
   check(
     'T089',
     'No A9.2 adapter, A9.3 eligibility network or A9.4 XML',
-    sameSet(branchTables, [VERSIONS, EVENTS]) && a92to94.every((r) => r.status === 404) && laterDomain.length === 0 && !/xml|xsd|soap|serializer|adapter|eligibility[-_ ]?(verification|network|check|request)/i.test(moduleProduction),
-    `the only tables this branch adds are ${branchTables.join(' and ')}; adapter-mapping, eligibility, XML, serialization and payload paths answer ${a92to94.map((r) => r.status).join('/')}; no such file changed (T007) and the module holds no XML, SOAP, serializer, adapter or eligibility code`,
+    sameSet(branchTables, [VERSIONS, EVENTS]) && a92to94.every((r) => r.status === 404) && laterDomain.length === 0 && !/xml|xsd|soap|serializer|adapter|eligibility[-_ ]?(verification|network|check|request)/i.test(moduleProduction.replace(/'DriverAdapterError'/g, '')),
+    `the only tables this branch adds are ${branchTables.join(' and ')}; adapter-mapping, eligibility, XML, serialization and payload paths answer ${a92to94.map((r) => r.status).join('/')}; no such file changed (T007) and the module holds no XML, SOAP, serializer, adapter or eligibility code (the database driver's own error name, recognized by the retry, aside)`,
   )
   const a95to99 = await laterProbes(['outbox', 'transmissions', 'send', 'inbox', 'retries', 'remittances', 'connections', 'tests'])
   const orgWide = await get(`/api/organizations/${org}/claims-exchange-profiles`)
