@@ -1990,12 +1990,18 @@ async function main() {
     w1Prov.status === 200 && w1Prov.body?.verificationStatus === 'LEGACY_PROVENANCE_UNVERIFIED' && w1Prov.body?.manifest === null && w1ReconSubs.length === 2 && w1ReconSubs.every((s) => s.codingVerificationStatus === 'LEGACY_PROVENANCE_UNVERIFIED'),
     "W1's A5-VAL-1 freezes read LEGACY_PROVENANCE_UNVERIFIED through coding-provenance (no manifest) and in the A8.9 reconstruction — never backfilled as verified",
   )
-  const a9Like = [...changedPaths, ...headTree.filter((p) => /^backend\/src\//.test(p))].filter((p) => /integration\/a9|eclaimlink|dhpo|payer-adapter|remittance-parser|transmission|sftp|era-835|x12/i.test(p))
+  // A8.10's own tree and diff: on its own branch, HEAD and its diff against main; on any later branch, the tree and the diff
+  // its own merge closed (the same values, literally, on its own branch). Paths a later package adds are that package's to
+  // prove (corrected in the A9.1 PR, disclosed there).
+  const ownMerge90 = branch === a810Branch ? '' : mergeOf(a810Branch)
+  const ownTree90 = ownMerge90 ? committedFiles('', ownMerge90) : headTree
+  const ownChanged90 = ownMerge90 ? gitArgs(['diff', '--name-only', `${ownMerge90}^1..${ownMerge90}`]).split(/\r?\n/).filter(Boolean) : changedPaths
+  const a9Like = [...ownChanged90, ...ownTree90.filter((p) => /^backend\/src\//.test(p))].filter((p) => /integration\/a9|eclaimlink|dhpo|payer-adapter|remittance-parser|transmission|sftp|era-835|x12/i.test(p))
   check(
     'T090',
     'No A9 eClaimLink/DHPO, payer adapter or transport',
     a9Like.length === 0 && !/https?:\/\/(?!localhost)/.test(thisHarness.replace(/services\.dha\.gov\.ae/g, '')) && !/\b(net|tls|dgram)\b'|from 'node:(net|tls|dgram)'/.test(thisHarness),
-    'no A9, eClaimLink, DHPO, payer adapter, remittance parser or transport path exists at HEAD or in this diff; this harness talks only to the local API and database',
+    `no A9, eClaimLink, DHPO, payer adapter, remittance parser or transport path exists in A8.10's own tree or diff${ownMerge90 ? ` (its merge ${ownMerge90.slice(0, 7)})` : ''}; this harness talks only to the local API and database`,
   )
   // ---------------------------------------------------------------- snapshots, timing and Dubai service-date semantics (T091–T100)
   section('Snapshots, timing and Dubai service-date semantics: one READ ONLY snapshot per reconstruction; reads write nothing and lock nothing; present-day role changes never alter history; deterministic repeats; Asia/Dubai, UTC and another zone equal; Arabic UTF-8 safe; W7 editions by original service date; no real DHA activation')

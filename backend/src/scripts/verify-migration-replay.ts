@@ -648,10 +648,10 @@ async function main() {
     // No other claim-line, claim-diagnosis, lifecycle, payload or submission table exists. The two A6.3
     // pricing tables, the two A6.4 draft tables, the A6.5 review decision table, the A6.7/A6.8 freeze tables
     // and the A6.9 correction link table are owned and verified by their own blocks below, so they are set
-    // aside here.
+    // aside here. So are the two A9.1 claims-exchange profile tables, which are configuration, not claim records.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table)),
       ),
     ].sort()
     check(
@@ -1831,6 +1831,99 @@ async function main() {
     const a89Created = [...readFileSync(new URL('../../prisma/migrations/20261112090000_a8_9_exception_closure/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
     const closureTables = a89Created.filter((table) => replayedTables.has(table))
     check('the A8.9 tables are exactly exception_closure_events after a clean replay', JSON.stringify(a89Created) === JSON.stringify(['exception_closure_events']) && JSON.stringify(closureTables) === JSON.stringify(a89Created), closureTables.join(', '))
+
+    // A9.1 — two append-only claims-exchange profile tables: the immutable configuration versions of one facility,
+    // route and environment, and the numbered register/review/suspend events of that scope. CHECKs hold the contract,
+    // the registered route/environment pairs, the reference namespaces, the evidence dates, the fingerprint shape and
+    // the exact event shapes with the controlled return and suspension reasons; UNIQUE indexes hold one number per scope,
+    // one predecessor per scope (nulls not distinct) and one event of each code per version; insert guards hold database
+    // time, coherence, the acting membership and its permission, custody, evidence, the recomputed fingerprint, the
+    // predecessor chain, the stale and independence rules and the approval preconditions; a deferred constraint trigger
+    // refuses a version committed without its REGISTER_PROFILE event; both tables are append-only and cannot be
+    // truncated; every key is ON DELETE RESTRICT.
+    for (const trigger of [
+      'claims_exchange_profile_versions_insert_guard_trg',
+      'claims_exchange_profile_versions_registered_trg',
+      'claims_exchange_profile_versions_append_only_trg',
+      'claims_exchange_profile_versions_no_truncate_trg',
+      'claims_exchange_profile_events_insert_guard_trg',
+      'claims_exchange_profile_events_append_only_trg',
+      'claims_exchange_profile_events_no_truncate_trg',
+    ]) {
+      check(`${trigger} is present after a clean replay`, replay.triggers.some((line) => line.endsWith(`:${trigger}`)))
+    }
+    for (const name of [
+      'claims_exchange_profile_versions_pkey',
+      'claims_exchange_profile_versions_contract_chk',
+      'claims_exchange_profile_versions_route_chk',
+      'claims_exchange_profile_versions_reference_chk',
+      'claims_exchange_profile_versions_evidence_chk',
+      'claims_exchange_profile_versions_fingerprint_chk',
+      'claims_exchange_profile_versions_supersedes_chk',
+      'claims_exchange_profile_versions_organization_id_fkey',
+      'claims_exchange_profile_versions_facility_id_fkey',
+      'claims_exchange_profile_versions_facility_regulatory_profi_fkey',
+      'claims_exchange_profile_versions_credential_owner_membersh_fkey',
+      'claims_exchange_profile_versions_supersedes_version_id_fkey',
+      'claims_exchange_profile_versions_recorded_by_membership_id_fkey',
+      'claims_exchange_profile_versions_recorded_by_user_id_fkey',
+      'claims_exchange_profile_events_pkey',
+      'claims_exchange_profile_events_contract_chk',
+      'claims_exchange_profile_events_sequence_chk',
+      'claims_exchange_profile_events_shape_chk',
+      'claims_exchange_profile_events_version_scope_fkey',
+      'claims_exchange_profile_events_prior_event_id_fkey',
+      'claims_exchange_profile_events_actor_membership_id_fkey',
+      'claims_exchange_profile_events_actor_user_id_fkey',
+    ]) {
+      const line = replay.constraints.find((candidate) => candidate.includes(`:${name}:`)) ?? ''
+      check(`${name} is present after a clean replay`, line !== '' && (!name.endsWith('_fkey') || line.includes('ON DELETE RESTRICT')), line.slice(0, 160))
+    }
+    const profileContracts = replay.constraints.filter((line) => /claims_exchange_profile_(versions|events)_contract_chk/.test(line))
+    const profileRoutes = replay.constraints.find((line) => line.includes('claims_exchange_profile_versions_route_chk')) ?? ''
+    const profileShape = replay.constraints.find((line) => line.includes('claims_exchange_profile_events_shape_chk')) ?? ''
+    check(
+      'the A9.1 CHECKs pin A9-PROFILE-1, exactly the two registered routes and their environments and the three controlled events with their decisions and reasons, with no send, transmit, certify or activate code, after a clean replay',
+      profileContracts.length === 2 && profileContracts.every((line) => line.includes("'A9-PROFILE-1'")) &&
+        ['DUBAI_DHPO_ECLAIMLINK', 'SANDBOX', 'PRODUCTION', 'CONTROLLED_SYNTHETIC', 'SYNTHETIC'].every((code) => profileRoutes.includes(`'${code}'`)) &&
+        ['REGISTER_PROFILE', 'REVIEW_CONFIGURATION', 'SUSPEND_CONFIGURATION', 'APPROVE_INTERNAL_CONFIGURATION', 'RETURN_CONFIGURATION', 'EVIDENCE_REVOKED', 'SECURITY_CONCERN'].every((code) => profileShape.includes(`'${code}'`)) &&
+        !/'(SEND\w*|TRANSMIT\w*|CERTIF\w*|ACTIVATE\w*|REACTIVATE\w*|CONNECT\w*|LIVE\w*)'/.test(`${profileRoutes} ${profileShape}`),
+      `${profileRoutes.slice(0, 120)} | ${profileShape.slice(0, 160)}`,
+    )
+    check(
+      'one event per (scope, sequence), one predecessor per scope, one event of each code per version and the composite version scope are unique after a clean replay',
+      replay.indexes.some((line) => line.startsWith('claims_exchange_profile_events_sequence_key:') && /UNIQUE/i.test(line) && /\(organization_id, facility_id, route_type, environment, sequence\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_profile_versions_chain_key:') && /UNIQUE/i.test(line) && /NULLS NOT DISTINCT/i.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_profile_events_one_per_code_key:') && /UNIQUE/i.test(line) && /\(profile_version_id, event_code\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_profile_versions_scope_key:') && /UNIQUE/i.test(line)),
+    )
+    const profileExpected: Record<string, string[]> = {
+      claims_exchange_profile_versions: [
+        'id', 'organization_id', 'facility_id', 'facility_regulatory_profile_id', 'route_type', 'environment', 'endpoint_profile_reference', 'credential_owner_membership_id', 'credential_secret_reference',
+        'certificate_secret_reference', 'onboarding_evidence_reference', 'evidence_issuer', 'evidence_retrieved_on', 'evidence_checksum_sha256', 'evidence_valid_until', 'supersedes_version_id',
+        'recorded_by_user_id', 'recorded_by_membership_id', 'contract_version', 'configuration_fingerprint_sha256', 'recorded_at',
+      ],
+      claims_exchange_profile_events: [
+        'id', 'profile_version_id', 'organization_id', 'facility_id', 'route_type', 'environment', 'sequence', 'event_code', 'prior_event_id', 'decision_code', 'reason_code', 'actor_user_id',
+        'actor_membership_id', 'contract_version', 'recorded_at',
+      ],
+    }
+    for (const [table, expected] of Object.entries(profileExpected)) {
+      const actual = replay.columns.filter((line) => line.startsWith(`${table}.`)).map((line) => line.slice(table.length + 1).split(':')[0])
+      check(
+        `${table} carries exactly its ${expected.length} A9.1 columns, with no status, current, latest, secret-value or password column, after a clean replay`,
+        actual.length === expected.length && actual.every((column) => expected.includes(column)),
+        actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
+      )
+    }
+    // The tables the A9.1 migration itself creates, read from its committed file, and each must exist after the replay.
+    const a91Created = [...readFileSync(new URL('../../prisma/migrations/20261205090000_a9_1_claims_exchange_profile/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
+    const profileTables = a91Created.filter((table) => replayedTables.has(table))
+    check(
+      'the A9.1 tables are exactly claims_exchange_profile_events and claims_exchange_profile_versions after a clean replay',
+      JSON.stringify(a91Created) === JSON.stringify(['claims_exchange_profile_events', 'claims_exchange_profile_versions']) && JSON.stringify(profileTables) === JSON.stringify(a91Created),
+      profileTables.join(', '),
+    )
 
     // CRG-01 FINAL Checkpoint A — five append-only CRG-owned tables beside the reused A3 reference-dataset model:
     // the code-system identity of a dataset, numbered rights decisions, one complete import per edition, its immutable

@@ -105,6 +105,7 @@ import { exceptionRemediationWorkRouter } from './modules/exception-remediation-
 import { exceptionResolutionRouter } from './modules/exception-resolution/exception-resolution.route.ts'
 import { exceptionEscalationRouter } from './modules/exception-escalation/exception-escalation.route.ts'
 import { exceptionClosureRouter } from './modules/exception-closure/exception-closure.route.ts'
+import { claimsExchangeProfileRouter } from './modules/claims-exchange-profile/claims-exchange-profile.route.ts'
 import { codingValidationRouter } from './modules/coding-validation/coding-validation.route.ts'
 
 export const app = express()
@@ -461,6 +462,11 @@ app.use('/api/claims', exceptionClosureRouter)
 // CRG-01 Checkpoint B - two read-only checks of coding receipts as recorded: one validation run's receipts and one
 // frozen submission's coding binding, each verified as recorded. No write route.
 app.use('/api', codingValidationRouter)
+
+// A9.1 - claims-exchange configuration profiles of one facility (A9-PROFILE-1): register a version, review it
+// independently, suspend it, read one version and read one scope (the read-only A9.2 handoff). Configuration governance
+// only: no vault access, secret retrieval, test connection, send, inbox, queue or any outbound call.
+app.use('/api/facilities', claimsExchangeProfileRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)
