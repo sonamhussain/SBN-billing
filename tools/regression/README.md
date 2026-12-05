@@ -22,7 +22,32 @@ The equivalence of this method with the unmemoized chain was verified for A8.10 
   - by hand ("Run workflow": choose a branch and a top-level suite);
   - on every pull request to `main` from this repository (the suite comes from `pr-suite.txt`; a module PR updates that file to its own suite).
 - **Runner:** Linux, Node 24.19.0, and Postgres 18.6 in Docker under the same container name, `sbn-billing-db-1`. The database is restored from the encrypted snapshot `ci-db.dump.enc`.
-- **Results:** a summary table on the run page (result, FAIL lines, memo counts, nested checkpoints) and an artifact with every log and the memo manifest, kept for 90 days.
+- **Two independent acceptance runs + a comparison** (A9.1 packet v3 §13). Each workflow run has three jobs:
+  - `regression (run 1)` and `regression (run 2)`: the same suite at the same HEAD, each on its own fresh runner, its own database restored from the snapshot, and its own **empty** memo folder. Neither job can see the other's memo. Each fails on its own if its suite fails.
+  - `compare`: runs after both (even when one failed), downloads both evidence artifacts and runs `ci-compare.mjs`. It fails unless every assertion holds:
+
+    | | Assertion |
+    |---|---|
+    | E1 | each run's evidence is complete and every file matches its `SHA256SUMS.txt` entry (no mismatched, missing or unlisted file) |
+    | E2 | both runs ran at the same exact HEAD (on a pull request: the PR's head commit) |
+    | E3 | both runs started with an empty memo folder; no saved output comes from another HEAD |
+    | E4 | the top-level suite printed its summary, and each of its checks exactly once |
+    | E5 | the top-level suite was executed directly, never replayed |
+    | E6 | every REPLAYED call has an earlier REAL call with the same command, folder and output SHA-256 |
+    | E7 | every saved real output still matches its recorded SHA-256 |
+    | E8 | per-test verdicts are identical between the runs: the top level and every nested suite that ran for real |
+
+    A suite that fails in both runs the same way still passes E8 (E8 compares, it does not judge); the regression jobs judge. A flake in one run shows in E8 as the differences it caused.
+- **Results:**
+  - a summary table on the run page for each run (result, FAIL lines, memo counts, nested checkpoints) and the comparison report;
+  - one evidence artifact per run, `regression-<run id>-<attempt>-run<N>`, kept for 90 days:
+    - `run-identity.txt` (run, suite, target, HEAD, runner, job, snapshot SHA-256, memo entries at start, start/finish time, exit);
+    - `regression.log`, `server.log`, `resources.log`, `kernel-oom.log`, `backend-logs/`;
+    - `memo/` (manifest and every saved real output);
+    - `SHA256SUMS.txt` over all of the above;
+  - the comparison artifact, `regression-<run id>-<attempt>-compare` (`compare-report.md`).
+- **Checking evidence by hand:** download both run artifacts, unzip each into its own folder, then
+  `node tools/regression/ci-compare.mjs <run1 folder> <run2 folder> [expected HEAD]`.
 - **Runner memory:** the deepest nested chain keeps about 40–50 node processes alive at once, close to the runner's 16 GB. One trial lost the whole runner (and with it every log). The "Runner guard" step therefore:
   - adds up to 16 GB of swap;
   - shields the runner's own processes from the kernel's OOM killer, so a shortage fails a test visibly instead of losing the job.
