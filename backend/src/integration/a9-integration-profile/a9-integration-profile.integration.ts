@@ -396,11 +396,13 @@ async function main() {
     same([...usabilityValues], PACKET.usability) && same([...blockingReasons], PACKET.blockingReasons) && same(NAMESPACES, PACKET.namespaces) && typesCode.includes(`PROFILE_CONTRACT_VERSION = '${CONTRACT}'`)
   check(
     'T006',
-    'A9-PROFILE-1 approved before implementation',
-    registerFlat.includes('FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-05** by the **architecture owner (auditor)**') &&
-      registerFlat.includes('No migration or product code was written before this approval') && literalsMatch &&
+    'A9-PROFILE-1 final approval recorded',
+    registerFlat.includes('FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-06** by the **architecture owner (auditor)**') &&
+      registerFlat.includes('the implementation was written on 2026-12-05, after packet v3 was final') &&
+      registerFlat.includes('No written approval record existed then.') &&
+      registerFlat.includes('it was corrected to v3, the approved packet; this register records **v3**') && literalsMatch &&
       gitArgs(['log', '--format=%cs', 'origin/main..HEAD']).split(/\r?\n/).filter(Boolean).every((day) => day >= '2026-12-05'),
-    `the register records the final confirmation (2026-12-05, the architecture owner, packet v3; the packet's "v2" wording and the head developer's v3 decision disclosed); the contract literal ${CONTRACT} and all ten controlled vocabularies (routes, environments, events, decisions, ${PACKET.returnReasons.length} return and ${PACKET.suspensionReasons.length} suspension reasons, states, usability, ${PACKET.blockingReasons.length} blocking reasons, namespaces) equal the packet; every commit of this branch is dated on or after the approval`,
+    `the register records the final approval (2026-12-06, the architecture owner, packet v3, the packet's T006 row corrected from v2) and discloses that the implementation of 2026-12-05 preceded the written approval; the contract literal ${CONTRACT} and all ten controlled vocabularies (routes, environments, events, decisions, ${PACKET.returnReasons.length} return and ${PACKET.suspensionReasons.length} suspension reasons, states, usability, ${PACKET.blockingReasons.length} blocking reasons, namespaces) equal the packet; every commit of this branch is dated on or after 2026-12-05, when packet v3 was final`,
   )
   const outOfScope = changedPaths.filter((file) => !file.startsWith(`${MODULE_DIR}/`) && !file.startsWith(`${FE_DIR}/`) && !file.startsWith(`${HARNESS_DIR}/`) && !ALLOWED.includes(file) && !DISCLOSED.includes(file))
   const laterDomain = changedPaths.filter((file) => /outbox|transport|inbox|remittance|adapter|eligibility-network|xml|xsd|soap|worker|queue|retry|a9[-_.]?[2-9]\b|a10|a11/i.test(file))

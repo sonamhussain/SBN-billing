@@ -15,11 +15,14 @@ credential check or a right to send anything.
   - v1 received CONDITIONAL ARCHITECTURE APPROVAL with five corrections;
   - v2 received CONDITIONAL ARCHITECTURE APPROVAL with four clarifications;
   - v3 incorporates those four clarifications.
-- **Final confirmation:** FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-05** by the
-  **architecture owner (auditor)**. No migration or product code was written before this approval.
-- **Packet version recorded:** the packet's T006 row names "packet version v2". The approved packet is v3. At the head
-  developer's decision (2026-12-05), this register records **v3**: v3 is v2 with only the four final clarifications
-  applied.
+- **Final confirmation:** FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-06** by the
+  **architecture owner (auditor)**, with no architectural or functional modification requested.
+- **Implementation timing (disclosed):** the implementation was written on 2026-12-05, after packet v3 was final, on
+  the head developer's understanding that v3 was approved. No written approval record existed then. The architecture
+  owner granted the written approval on 2026-12-06, after reviewing the implementation in PR #114.
+- **Packet version recorded:** the packet's T006 row named "packet version v2". At the architecture owner's
+  instruction (2026-12-06) it was corrected to v3, the approved packet; this register records **v3**: v3 is v2 with
+  only the four final clarifications applied.
 
 ## Start gate
 
