@@ -135,6 +135,10 @@ jobs:
           rm -f "$RUNNER_TEMP/ci-db.dump"
           docker exec sbn-billing-db-1 psql -v ON_ERROR_STOP=1 -U "$PGU" -d postgres -c "CREATE DATABASE sbn_billing_test WITH TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'en_US.utf8' LC_CTYPE 'en_US.utf8' OWNER $PGU"
           docker exec sbn-billing-db-1 pg_restore --exit-on-error -U "$PGU" -d sbn_billing_test /tmp/ci-db.dump
+          # A branch that adds migrations or permissions is tested with them applied on top of main's baseline, as a
+          # deployment would apply them. On main both commands change nothing (the bootstrap only upserts).
+          (cd backend && npm run db:migrate:deploy)
+          (cd backend && AUTHZ_DEV_BOOTSTRAP=true node --env-file=.env src/scripts/bootstrap-authz-dev.ts)
           (cd backend && npm run db:status)
 
       - name: Start the API server

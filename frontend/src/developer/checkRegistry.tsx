@@ -72,6 +72,7 @@ import ExceptionRemediationWorkCheck from '../modules/exception-remediation-work
 import ExceptionResolutionCheck from '../modules/exception-resolution/ExceptionResolutionCheck.tsx'
 import ExceptionEscalationCheck from '../modules/exception-escalation/ExceptionEscalationCheck.tsx'
 import ExceptionClosureCheck from '../modules/exception-closure/ExceptionClosureCheck.tsx'
+import ClaimsExchangeProfileCheck from '../modules/claims-exchange-profile/ClaimsExchangeProfileCheck.tsx'
 
 // FE-01 — every existing engineering check, moved unchanged from the former Development Check page.
 // Keep order stable by architecture phase: A1 -> A2 -> A3 -> A4 -> A5. A new backend *Check is registered
@@ -157,4 +158,5 @@ export const developerChecks: DeveloperCheck[] = [
   { key: 'exception-resolution', label: 'Exception resolution', Component: ExceptionResolutionCheck },
   { key: 'exception-escalation', label: 'Exception escalation', Component: ExceptionEscalationCheck },
   { key: 'exception-closure', label: 'Exception closure', Component: ExceptionClosureCheck },
+  { key: 'claims-exchange-profile', label: 'Claims exchange profile', Component: ClaimsExchangeProfileCheck },
 ]

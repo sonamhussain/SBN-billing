@@ -302,6 +302,13 @@ export const permissionCodes = [
   // reconstruction (Admin, Viewer). Neither reopens, adjudicates, pays, corrects or sends anything.
   'exceptionClosure.confirm',
   'exceptionClosure.read',
+  // A9.1 - registering a claims-exchange configuration profile of a facility (Admin; also defines who may be its
+  // credential custodian), reviewing it independently, suspending it, and reading it (Admin, Viewer). None of them
+  // establishes a credential, external onboarding, connectivity or any permission to transmit.
+  'integrationProfile.register',
+  'integrationProfile.review',
+  'integrationProfile.suspend',
+  'integrationProfile.read',
 ] as const
 
 export type PermissionCode = (typeof permissionCodes)[number]

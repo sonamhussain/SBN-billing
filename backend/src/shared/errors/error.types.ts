@@ -263,6 +263,36 @@ export const apiErrorCodes = [
   // CRG-01 Checkpoint B: an A5-VAL-2 run's or frozen submission's coding receipts do not verify as recorded against
   // their immutable records; nothing was answered as verified.
   'CODING_RECEIPT_INTEGRITY_CONFLICT',
+  // A9.1 (A9-PROFILE-1): a claims-exchange profile request is malformed, carries an unsafe reference, or names a route
+  // and environment pair that is not registered; nothing was written.
+  'CLAIMS_EXCHANGE_PROFILE_INVALID',
+  'CLAIMS_EXCHANGE_PROFILE_REFERENCE_UNSAFE',
+  'CLAIMS_EXCHANGE_PROFILE_ROUTE_NOT_REGISTERED',
+  // A9.1: no ACTIVE regulatory profile of the facility covers today for the route, more than one does, or the bound
+  // profile does not fit the route; nothing was written.
+  'CLAIMS_EXCHANGE_PROFILE_REGULATORY_PROFILE_MISSING',
+  'CLAIMS_EXCHANGE_PROFILE_REGULATORY_PROFILE_AMBIGUOUS',
+  'CLAIMS_EXCHANGE_PROFILE_SCOPE_INCOMPATIBLE',
+  // A9.1: the custodian membership is not a same-organization membership granting integrationProfile.register, the
+  // onboarding evidence is expired or carries no checksum, or a Dubai route has no credential reference; nothing was
+  // written.
+  'CLAIMS_EXCHANGE_PROFILE_CUSTODY_INVALID',
+  'CLAIMS_EXCHANGE_PROFILE_EVIDENCE_EXPIRED',
+  'CLAIMS_EXCHANGE_PROFILE_EVIDENCE_UNVERIFIED',
+  'CLAIMS_EXCHANGE_PROFILE_CREDENTIAL_REFERENCE_MISSING',
+  // A9.1: the scope already has a pending or reviewed version, a new version does not name the scope's terminal latest
+  // version, or the named prior event is not the version's latest; nothing was written.
+  'CLAIMS_EXCHANGE_PROFILE_LIVE_VERSION_EXISTS',
+  'CLAIMS_EXCHANGE_PROFILE_PREDECESSOR_MISMATCH',
+  'CLAIMS_EXCHANGE_PROFILE_STALE',
+  // A9.1: the reviewer is the registrant (user or membership), or the event is not a legal next step; nothing was
+  // written.
+  'CLAIMS_EXCHANGE_PROFILE_NOT_INDEPENDENT',
+  'CLAIMS_EXCHANGE_PROFILE_TRANSITION_REFUSED',
+  // A9.1: the event could not be recorded safely (retries exhausted, an unknown outcome not reconcilable), or a read
+  // found a corrupted history; nothing was written or derived.
+  'CLAIMS_EXCHANGE_PROFILE_CONFLICT',
+  'CLAIMS_EXCHANGE_PROFILE_INTEGRITY',
 ] as const
 
 export type ApiErrorCode = (typeof apiErrorCodes)[number]

@@ -2635,13 +2635,16 @@ async function main() {
   )
   const typesText = committedText(`${MODULE_DIR}/exception-closure.types.ts`)
   const vocabulary = [...closureEventCodes, ...closureReasonCodes, ...basisReferenceKinds, ...closureStates, CONTRACT]
+  // A8.9's own tree: on its own branch, HEAD; on any later branch, the tree its own merge closed (the same value, literally,
+  // on its own branch). Paths a later package adds are that package's to prove (corrected in the A9.1 PR, disclosed there).
+  const ownTree = ownMerge ? gitArgs(['ls-tree', '-r', '--name-only', '--full-tree', ownMerge]).split(/\r?\n/).filter(Boolean) : headTree
   check(
     'T130',
     'A8.10 phase acceptance and A9 remain later',
     registerFlat.includes('## Out of scope (handoff)') && registerFlat.includes('## A7.5 T095 later-phase recognition (included in this PR)') && registerFlat.includes('the A8.10 phase acceptance') && registerFlat.includes('any CRG activation, Checkpoint C, real DHA activation, and A9') &&
       registerFlat.includes('reopening a closure, a second closure, or closing a CL-02 or `RETURNED_FOR_REWORK` intake') && registerFlat.includes('Production use additionally needs the A10 release gates') &&
-      vocabulary.every((code) => registerAtHead.includes(`\`${code}\``) && typesText.includes(`'${code}'`)) && !headTree.some((p) => /a8[-_]?10|integration\/a9/i.test(p)),
-    `the register records the start gate, the reconciliation and decisions CL-01, CL-02 and D1–D9, the owner readers, ${CONTRACT} and all ${vocabulary.length} controlled codes (each identical in the module), CLOSED_INTERNAL as an internal process position only, the A7.5 T095 later-phase correction, and reopening, a second closure, A8.10 phase acceptance, queues and SLAs, coding, payer facts, CRG activation, Checkpoint C, real DHA activation and A9 as later, separately approved work; no A8.10 or A9 path exists`,
+      vocabulary.every((code) => registerAtHead.includes(`\`${code}\``) && typesText.includes(`'${code}'`)) && !ownTree.some((p) => /a8[-_]?10|integration\/a9/i.test(p)),
+    `the register records the start gate, the reconciliation and decisions CL-01, CL-02 and D1–D9, the owner readers, ${CONTRACT} and all ${vocabulary.length} controlled codes (each identical in the module), CLOSED_INTERNAL as an internal process position only, the A7.5 T095 later-phase correction, and reopening, a second closure, A8.10 phase acceptance, queues and SLAs, coding, payer facts, CRG activation, Checkpoint C, real DHA activation and A9 as later, separately approved work; no A8.10 or A9 path exists in A8.9's own tree${ownMerge ? ` (its merge ${ownMerge.slice(0, 7)})` : ''}`,
   )
 
   say(`\n[${TAG}] run ${runId} — HEAD ${headNow}`)
