@@ -45,6 +45,7 @@ model Organization {
   exceptionResolutionEvents      ExceptionResolutionEvent[]
   exceptionEscalationEvents      ExceptionEscalationEvent[]
   exceptionClosureEvents         ExceptionClosureEvent[]
+  claimsExchangeProfileVersions  ClaimsExchangeProfileVersion[]
 
   @@map("organizations")
 }
@@ -312,6 +313,7 @@ model Facility {
   priorAuthorizations PriorAuthorization[]
   validationRuns ValidationRun[]
 
+  claimsExchangeProfileVersions ClaimsExchangeProfileVersion[]
 
   @@index([organizationId])
   @@map("facilities")
@@ -802,6 +804,7 @@ model FacilityRegulatoryProfile {
   ruleApplicabilities RuleApplicability[]
   encounters Encounter[]
   validationRuns ValidationRun[]
+  claimsExchangeProfileVersions ClaimsExchangeProfileVersion[]
 
   @@index([facilityId])
   @@index([status])
@@ -1112,6 +1115,8 @@ model User {
   exceptionResolutionEventsRecorded      ExceptionResolutionEvent[]      @relation("ExceptionResolutionEventRecordedBy")
   exceptionEscalationEventsRecorded      ExceptionEscalationEvent[]      @relation("ExceptionEscalationEventRecordedBy")
   exceptionClosureEventsRecorded         ExceptionClosureEvent[]         @relation("ExceptionClosureEventRecordedBy")
+  claimsExchangeProfileVersionsRecorded ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionRecordedBy")
+  claimsExchangeProfileEventsActed       ClaimsExchangeProfileEvent[]   @relation("ClaimsExchangeProfileEventActor")
   @@unique([email])
   @@map("user")
 }
@@ -1184,6 +1189,9 @@ model OrganizationMembership {
   recordedEscalationEvents      ExceptionEscalationEvent[]      @relation("ExceptionEscalationEventRecordedByMembership")
   nominatedEscalationEvents     ExceptionEscalationEvent[]      @relation("ExceptionEscalationEventTargetMember")
   recordedClosureEvents         ExceptionClosureEvent[]         @relation("ExceptionClosureEventRecordedByMembership")
+  custodiedClaimsExchangeProfileVersions ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionCustodian")
+  recordedClaimsExchangeProfileVersions  ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionRecordedByMembership")
+  claimsExchangeProfileEventsActed       ClaimsExchangeProfileEvent[]   @relation("ClaimsExchangeProfileEventActorMembership")
 
   @@unique([organizationId, userId])
   @@index([userId])
@@ -3020,4 +3028,83 @@ model CrgValidationReceiptManifest {
   validationRun ValidationRun @relation(fields: [validationRunId], references: [id], onDelete: Restrict)
 
   @@map("crg_validation_receipt_manifests")
+}
+
+// A9.1 — Integration Profile, Onboarding & Credential Governance (A9-PROFILE-1). One append-only version per registered
+// configuration of a facility for one claims-exchange route and environment, and one append-only event sequence per
+// scope (facility + route + environment). There is no status, current, latest or usability column: every state is
+// derived on read. The credential and certificate references are write-only pointers to governed records; no route
+// returns them and they never enter the fingerprint, an audit, a log or an error.
+model ClaimsExchangeProfileVersion {
+  id                             String    @id @default(uuid()) @db.Uuid
+  organizationId                 String    @map("organization_id") @db.Uuid
+  facilityId                     String    @map("facility_id") @db.Uuid
+  facilityRegulatoryProfileId    String    @map("facility_regulatory_profile_id") @db.Uuid
+  routeType                      String    @map("route_type") @db.Text
+  environment                    String    @db.Text
+  endpointProfileReference       String    @map("endpoint_profile_reference") @db.Text
+  credentialOwnerMembershipId    String    @map("credential_owner_membership_id") @db.Uuid
+  credentialSecretReference      String?   @map("credential_secret_reference") @db.Text
+  certificateSecretReference     String?   @map("certificate_secret_reference") @db.Text
+  onboardingEvidenceReference    String    @map("onboarding_evidence_reference") @db.Text
+  evidenceIssuer                 String    @map("evidence_issuer") @db.Text
+  evidenceRetrievedOn            DateTime  @map("evidence_retrieved_on") @db.Date
+  evidenceChecksumSha256         String?   @map("evidence_checksum_sha256") @db.Text
+  evidenceValidUntil             DateTime? @map("evidence_valid_until") @db.Date
+  supersedesVersionId            String?   @map("supersedes_version_id") @db.Uuid
+  recordedByUserId               String    @map("recorded_by_user_id") @db.Uuid
+  recordedByMembershipId         String    @map("recorded_by_membership_id") @db.Uuid
+  contractVersion                String    @map("contract_version") @db.Text
+  configurationFingerprintSha256 String    @map("configuration_fingerprint_sha256") @db.Text
+  recordedAt                     DateTime  @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization              Organization                   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  facility                  Facility                       @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  facilityRegulatoryProfile FacilityRegulatoryProfile      @relation(fields: [facilityRegulatoryProfileId], references: [id], onDelete: Restrict)
+  credentialOwnerMembership OrganizationMembership         @relation("ClaimsExchangeProfileVersionCustodian", fields: [credentialOwnerMembershipId], references: [id], onDelete: Restrict)
+  recordedByMembership      OrganizationMembership         @relation("ClaimsExchangeProfileVersionRecordedByMembership", fields: [recordedByMembershipId], references: [id], onDelete: Restrict)
+  recordedBy                User                           @relation("ClaimsExchangeProfileVersionRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  supersedesVersion         ClaimsExchangeProfileVersion?  @relation("ClaimsExchangeProfileVersionSupersedes", fields: [supersedesVersionId], references: [id], onDelete: Restrict)
+  supersededBy              ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionSupersedes")
+  events                    ClaimsExchangeProfileEvent[]
+
+  @@unique([id, organizationId, facilityId, routeType, environment], map: "claims_exchange_profile_versions_scope_key")
+  @@index([organizationId, facilityId, routeType, environment])
+  @@index([facilityRegulatoryProfileId])
+  @@index([credentialOwnerMembershipId])
+  @@index([recordedByMembershipId])
+  @@index([recordedByUserId])
+  @@index([supersedesVersionId])
+  @@map("claims_exchange_profile_versions")
+}
+
+model ClaimsExchangeProfileEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  profileVersionId  String   @map("profile_version_id") @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  facilityId        String   @map("facility_id") @db.Uuid
+  routeType         String   @map("route_type") @db.Text
+  environment       String   @db.Text
+  sequence          Int
+  eventCode         String   @map("event_code") @db.Text
+  priorEventId      String?  @map("prior_event_id") @db.Uuid
+  decisionCode      String?  @map("decision_code") @db.Text
+  reasonCode        String?  @map("reason_code") @db.Text
+  actorUserId       String   @map("actor_user_id") @db.Uuid
+  actorMembershipId String   @map("actor_membership_id") @db.Uuid
+  contractVersion   String   @map("contract_version") @db.Text
+  recordedAt        DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  profileVersion  ClaimsExchangeProfileVersion @relation(fields: [profileVersionId, organizationId, facilityId, routeType, environment], references: [id, organizationId, facilityId, routeType, environment], onDelete: Restrict, map: "claims_exchange_profile_events_version_scope_fkey")
+  priorEvent      ClaimsExchangeProfileEvent?  @relation("ClaimsExchangeProfileEventPrior", fields: [priorEventId], references: [id], onDelete: Restrict)
+  nextEvents      ClaimsExchangeProfileEvent[] @relation("ClaimsExchangeProfileEventPrior")
+  actor           User                         @relation("ClaimsExchangeProfileEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorMembership OrganizationMembership       @relation("ClaimsExchangeProfileEventActorMembership", fields: [actorMembershipId], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, facilityId, routeType, environment, sequence], map: "claims_exchange_profile_events_sequence_key")
+  @@index([profileVersionId])
+  @@index([priorEventId])
+  @@index([actorUserId])
+  @@index([actorMembershipId])
+  @@map("claims_exchange_profile_events")
 }
