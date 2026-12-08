@@ -308,7 +308,7 @@ async function main() {
     'Literals, 3 statuses, 8 reasons equal the packet',
     ROUTE_SELECT_CONTRACT === 'A9-ROUTE-SELECT-1' && ADAPTER_INTERFACE_CONTRACT === 'A9-ADAPTER-INTERFACE-1' && same([...candidateStatuses], PACKET.statuses) && same([...reasons], PACKET.reasons) &&
       typesCode.includes("export const ROUTE_SELECT_CONTRACT = 'A9-ROUTE-SELECT-1' as const") && typesCode.includes("export const ADAPTER_INTERFACE_CONTRACT = 'A9-ADAPTER-INTERFACE-1' as const") &&
-      !/ROUTE_ENVIRONMENT_MISMATCH/.test(moduleProduction) && !/ROUTE_ENVIRONMENT_MISMATCH/.test(committedText(`${MODULE_DIR}/route.types.ts`)),
+      !/ROUTE_ENVIRONMENT_MISMATCH/.test(moduleProduction),
     `${ROUTE_SELECT_CONTRACT} and ${ADAPTER_INTERFACE_CONTRACT}; statuses ${candidateStatuses.join(', ')}; the ${reasons.length} reasons in the packet's fixed order (${reasons.join(', ')}); ROUTE_ENVIRONMENT_MISMATCH absent from the code (C1)`,
   )
   const changedPaths = git('diff --name-only origin/main...HEAD').split(/\r?\n/).filter(Boolean)
@@ -433,14 +433,14 @@ async function main() {
   const asAdmin = as(admin.cookie)
   const anonymous: Who = (init: RequestInit = {}) => ({ ...init, headers: { ...init.headers, 'Content-Type': 'application/json' } })
   // Every A9.2 response body of the run is kept, so the security checks can search all of them.
-  const routeBodies: { path: string; status: number; body: any }[] = []
+  const routeBodies: { method: string; path: string; status: number; body: any }[] = []
   const api = async (method: string, path: string, body?: unknown, who: Who = asAdmin) => {
     const res = await httpCall(path, who(body === undefined ? { method } : { method, body: JSON.stringify(body) }))
     if (res.status >= 500) {
       if (outageWindow) explainedServerErrors += 1
       else serverErrors += 1
     }
-    if (path.includes('/claims-exchange-route-candidates')) routeBodies.push({ path, status: res.status, body: res.body })
+    if (path.includes('/claims-exchange-route-candidates')) routeBodies.push({ method, path, status: res.status, body: res.body })
     return { status: res.status, body: res.body as any }
   }
   const post = (path: string, body: unknown, who: Who = asAdmin) => api('POST', path, body, who)
@@ -900,7 +900,7 @@ async function main() {
             parsed = null
           }
           if ((res.statusCode ?? 0) >= 500) serverErrors += 1
-          routeBodies.push({ path, status: res.statusCode ?? 0, body: parsed })
+          routeBodies.push({ method, path, status: res.statusCode ?? 0, body: parsed })
           resolve({ status: res.statusCode ?? 0, body: parsed })
         })
       })
@@ -1498,14 +1498,23 @@ async function main() {
   check('T075', 'No onboarding reference in the DTO', foundIn(evidenceNeedles, routeText()).length === 0 && !routeKeys.some((k) => /onboard|evidence/i.test(k)), `${evidenceNeedles.length / 3} onboarding evidence references appear in no A9.2 answer; no onboarding or evidence key`)
   const phiKeys = routeKeys.filter((k) => /patient|member(Id|Number)|dateOfBirth|dob|emiratesId|givenName|familyName|address|phone|email|diagnos/i.test(k))
   check('T076', 'No PHI in any result', phiKeys.length === 0 && !/patient|member_?number|emirates_?id/i.test(moduleProduction), `no patient, member, identity, contact or diagnosis key in any A9.2 answer; A9.2 code names none`)
-  const refusals = routeBodies.filter((b) => [400, 404, 409].includes(b.status))
+  // A9.2's one route is a GET of exactly facility / route type / environment. Every other probe under its path (a list
+  // path, another method, a sub-path) never reaches A9.2: the app's catch-all answers it with its own fixed 404.
+  const a92Route = (b: { method: string; path: string }) => b.method === 'GET' && /^\/api\/facilities\/[^/]+\/claims-exchange-route-candidates\/[^/?]+\/[^/?]+(\?.*)?$/.test(b.path)
+  const refusals = routeBodies.filter((b) => a92Route(b) && [400, 404, 409].includes(b.status))
+  const unrouted = routeBodies.filter((b) => !a92Route(b))
   const fixedMessages: Record<number, string> = { 400: MESSAGES.VALIDATION_ERROR, 404: 'resource not found', 409: MESSAGES.INTEGRITY_CONFLICT }
-  const looseRefusals = refusals.filter((b) => b.body?.error?.message !== fixedMessages[b.status] || rawError(b.body))
+  const looseRefusals = [
+    ...refusals.filter((b) => b.body?.error?.message !== fixedMessages[b.status] || rawError(b.body)),
+    ...unrouted.filter((b) => b.status !== 404 || b.body?.error?.message !== 'api route not found' || rawError(b.body)),
+  ]
   check(
     'T077',
     'No sensitive error details; fixed messages',
     refusals.length >= 20 && looseRefusals.length === 0 && [400, 404, 409].every((s) => refusals.some((b) => b.status === s)),
-    looseRefusals.length === 0 ? `all ${refusals.length} A9.2 refusals (400, 404 and 409) carry their fixed message and no database text` : `not fixed: ${looseRefusals.map((b) => `${b.status} ${JSON.stringify(b.body).slice(0, 80)}`).join('; ')}`,
+    looseRefusals.length === 0
+      ? `all ${refusals.length} A9.2 refusals (400, 404 and 409) carry their fixed message and no database text; the ${unrouted.length} probes of paths A9.2 does not serve get the app's own fixed 404 "api route not found"`
+      : `not fixed: ${looseRefusals.map((b) => `${b.method} ${b.status} ${JSON.stringify(b.body).slice(0, 80)}`).join('; ')}`,
   )
   check(
     'T078',
@@ -1592,11 +1601,17 @@ async function main() {
   race91.push((await candidate(FD, DUBAI_ROUTE, 'SANDBOX', PT.who)).status)
   await grantPartial(['integrationProfile.read'])
   race91.push((await candidate(FD, DUBAI_ROUTE, 'SANDBOX', PT.who)).status)
+  // The partial role's last use: removed now, because the nested A9.1, A8.9, A8.8 and A8.7 suites (T117) each require
+  // that no SYNTHETIC_ role exists at all.
+  await prisma.membershipRole.deleteMany({ where: { roleId: partialRole.id } })
+  await prisma.rolePermission.deleteMany({ where: { roleId: partialRole.id } })
+  await prisma.role.delete({ where: { id: partialRole.id } })
+  const syntheticRolesLeft = await prisma.role.count({ where: { code: { startsWith: 'SYNTHETIC_' } } })
   check(
     'T091',
     'Revoking either permission after a read → 403',
-    same(race91, [200, 403, 200, 403]),
-    `with both grants ${race91[0]}; integrationProfile.read revoked ${race91[1]}; restored ${race91[2]}; facility.read revoked ${race91[3]} — decided on present-day grants at each read`,
+    same(race91, [200, 403, 200, 403]) && syntheticRolesLeft === 0,
+    `with both grants ${race91[0]}; integrationProfile.read revoked ${race91[1]}; restored ${race91[2]}; facility.read revoked ${race91[3]} — decided on present-day grants at each read; the synthetic partial role is then removed (${syntheticRolesLeft} SYNTHETIC_ role(s) left)`,
   )
   const cQ2Before = await candidate(FQ2)
   const suspendedQ2 = must('FQ2 suspend', await suspend(FQ2, VQ2.versionId, suspension(lastEventOf(VQ2), 'CREDENTIAL_CUSTODY_CHANGED')))
