@@ -99,7 +99,8 @@
     "test:a8:exception-escalation": "node --env-file=.env src/integration/a8-exception-escalation/a8-exception-escalation.integration.ts",
     "test:a8:phase-closure": "node --env-file=.env src/integration/a8-phase-closure/a8-phase-closure.integration.ts",
     "test:a8:exception-closure": "node --env-file=.env src/integration/a8-exception-closure/a8-exception-closure.integration.ts",
-    "test:a9:integration-profile": "node --env-file=.env src/integration/a9-integration-profile/a9-integration-profile.integration.ts"
+    "test:a9:integration-profile": "node --env-file=.env src/integration/a9-integration-profile/a9-integration-profile.integration.ts",
+    "test:a9:route-selection": "node --env-file=.env src/integration/a9-route-selection/a9-route-selection.integration.ts"
   },
   "keywords": [],
   "author": "",

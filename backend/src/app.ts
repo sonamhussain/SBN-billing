@@ -106,6 +106,7 @@ import { exceptionResolutionRouter } from './modules/exception-resolution/except
 import { exceptionEscalationRouter } from './modules/exception-escalation/exception-escalation.route.ts'
 import { exceptionClosureRouter } from './modules/exception-closure/exception-closure.route.ts'
 import { claimsExchangeProfileRouter } from './modules/claims-exchange-profile/claims-exchange-profile.route.ts'
+import { claimsExchangeRouteRouter } from './modules/claims-exchange-route/route.route.ts'
 import { codingValidationRouter } from './modules/coding-validation/coding-validation.route.ts'
 
 export const app = express()
@@ -467,6 +468,7 @@ app.use('/api', codingValidationRouter)
 // independently, suspend it, read one version and read one scope (the read-only A9.2 handoff). Configuration governance
 // only: no vault access, secret retrieval, test connection, send, inbox, queue or any outbound call.
 app.use('/api/facilities', claimsExchangeProfileRouter)
+app.use('/api/facilities', claimsExchangeRouteRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)
