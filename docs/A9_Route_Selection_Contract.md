@@ -15,13 +15,18 @@ no secret retrieval, no mapping, no dispatch and no transmission.
   - v2 (8 December 2026) received CONDITIONAL ARCHITECTURE APPROVAL: the four corrections and the consistency checks
     K1–K11 were accepted, decisions **C1** and **C2** were approved, and three clarifications were requested;
   - v3 incorporates those three clarifications only.
-- **Final confirmation:** **PENDING.** Packet v3 has been submitted for FINAL ARCHITECTURE APPROVAL by the
-  architecture owner (auditor). This line is to be replaced with the date, approver role and packet version once the
-  approval is given; T005 checks it.
+- **Final confirmation:** FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-08** by the **architecture
+  owner (auditor)**, for contract `A9-ROUTE-SELECT-1`. The approval reviewed packet v3 together with the implementation
+  at HEAD `3060605cb7a34e90f692049ff007f256a680edf6` and its two trial runs (129/130, only T005 failing while this
+  record read PENDING; E1–E8 PASS). It found the three v2 clarifications implemented (authoritative history order,
+  timestamp-aware determinism, exact `supports()` semantics) and requested no further architectural or functional
+  change. It is not engineering FINAL PASS and not merge authorization.
 - **Implementation timing (disclosed):** the implementation was started on **2026-12-08**, after packet v3 was
   written and **before** FINAL ARCHITECTURE APPROVAL was given, by the head developer's decision. The architecture
   owner's v2 review had asked that no feature branch or product code begin before that approval. The implementation
-  follows packet v3 exactly; the architecture owner reviews it at the pushed SHA.
+  follows packet v3 exactly; the architecture owner reviewed it at the pushed SHA. The later approval does not make
+  the original start gate retrospectively satisfied: the start-gate condition "no product code before FINAL
+  ARCHITECTURE APPROVAL" was not met.
 
 ## Confirmed decisions
 
