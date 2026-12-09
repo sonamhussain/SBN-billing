@@ -142,6 +142,7 @@ const EVENTS = 'claims_exchange_profile_events'
 const A91_CONTRACT = 'A9-PROFILE-1'
 const SCRIPT = 'test:a9:exchange-intent'
 const SCRIPT_COMMAND = 'node --env-file=.env src/integration/a9-exchange-intent/a9-exchange-intent.integration.ts'
+const A92_SCRIPT = 'test:a9:route-selection'
 const MODULE_FILES = [
   'exchange-intent.types.ts',
   'exchange-intent.validation.ts',
@@ -2211,7 +2212,8 @@ async function main() {
       if (e.outer === 'A9.2' && e.tags.length === 0) {
         // A9.2's allowlist and its one script are on main; this branch's own are proved by T007 here.
         if (e.id === 'T007') return outOfScope.length === 0 && pathsInScope(listAfter(d, /^owner paths changed: (.*)$/))
-        if (e.id === 'T009') return outOfScope.length === 0 && d.includes(`(${SCRIPT} = "${SCRIPT_COMMAND}")`) && same(scriptsAdded, [SCRIPT]) && scriptsChanged.length === 0 && pkgRest(pkgHead) === pkgRest(pkgMain) && lockOrFrontendPkg.length === 0
+        // A9.2 prints the added script's name with the value of its OWN script, test:a9:route-selection, which is main's.
+        if (e.id === 'T009') return outOfScope.length === 0 && typeof pkgMain.scripts?.[A92_SCRIPT] === 'string' && pkgHead.scripts?.[A92_SCRIPT] === pkgMain.scripts[A92_SCRIPT] && d.includes(`(${SCRIPT} = "${pkgMain.scripts[A92_SCRIPT]}")`) && pkgHead.scripts?.[SCRIPT] === SCRIPT_COMMAND && same(scriptsAdded, [SCRIPT]) && scriptsChanged.length === 0 && pkgRest(pkgHead) === pkgRest(pkgMain) && lockOrFrontendPkg.length === 0
         if (e.id === 'T010') return outOfScope.length === 0 && pathsInScope(listAfter(d, /^outside §9: (.*)$/))
         if (e.id === 'T031') return outOfScope.length === 0 && a92T031Reproved && /\((\S+) = \1\)$/.test(d)
         return false
