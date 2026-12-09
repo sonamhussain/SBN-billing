@@ -1940,6 +1940,7 @@ async function main() {
     T007: "A9.2 'No A1–A9.1 owner file changed' counts every path outside A9.2's own as an owner path; the A9.3 paths are this branch's §9 allowlist (T007 here), and no A1–A9.2 owner file is changed",
     T009: "A9.2 'No dependency changed; one script added' requires its own script to be the one added; A9.3 adds exactly its own script and no dependency (T007 here)",
     T010: "A9.2 'Diff within §9; app.ts one import and one use' applies A9.2's allowlist; A9.2's lines are on main since the A9.2 merge, and A9.3's own allowlist is proved by T007 here",
+    T031: "A9.2 'A9.1 via its readers on the caller tx; no authz' requires the A9.2 route to be the only production importer of the A9.2 service; A9.3's service is the approved second importer (D2: selectRouteCandidateOf on the same transaction), and every other part of the check is re-proved on this branch with the A9.2 files unchanged from main",
     T123: "A9.2 'Both at the identical exact pushed HEAD' compares HEAD with origin/feature/a9-2-…; THIS run's identity is proved by T126 here",
     T124: "A9.2 'Clean tree in this run' requires the A9.2 tracking branch; THIS branch's clean tree is proved by T127 here",
     T127: "A9.2 'Every N/A item is justified' re-proves each nested cause against the A9.2 branch; here every one is re-proved on this branch, down to A7.9 (T129)",
@@ -2073,7 +2074,7 @@ async function main() {
   const CRGA_PATH: Level[] = [{ tag: 'CRG-01', aggregator: 'CRG-124', ids: { 'CRG-001': 'BRANCH', 'CRG-002': 'BRANCH', 'CRG-003': 'SCOPE', 'CRG-121': 'HEAD', 'CRG-124': 'AGGREGATE', 'CRG-127': 'HEAD' } }, ...A83_DOWN]
   const CRGB_A85_PATH: Level[] = [A85_LEVEL, ...A83_DOWN]
   const topCategory: Record<string, Record<string, Category>> = {
-    'A9.2': { T003: 'HEAD', T004: 'BRANCH', T007: 'SCOPE', T009: 'SCOPE', T010: 'SCOPE', T123: 'HEAD', T124: 'HEAD', T127: 'AGGREGATE' },
+    'A9.2': { T003: 'HEAD', T004: 'BRANCH', T007: 'SCOPE', T009: 'SCOPE', T010: 'SCOPE', T031: 'SCOPE', T123: 'HEAD', T124: 'HEAD', T127: 'AGGREGATE' },
     'A9.1': { T005: 'BRANCH', T007: 'SCOPE', T008: 'SCOPE', T089: 'SCOPE', T121: 'SCOPE', T122: 'HEAD', T124: 'HEAD', T125: 'AGGREGATE' },
     'A8.10': { T008: 'BRANCH', T009: 'SCOPE', T010: 'SCOPE', T071: 'SCOPE', T117: 'SCOPE', T124: 'AGGREGATE', T125: 'HEAD', T126: 'HEAD', T128: 'HEAD' },
     'A8.9': { T001: 'BRANCH', T005: 'HEAD', T006: 'SCOPE', T010: 'SCOPE', T125: 'HEAD', T126: 'HEAD', T127: 'SCOPE', T128: 'AGGREGATE' },
@@ -2156,6 +2157,20 @@ async function main() {
   const a91TablesOnMain = mainTablesNow.has(VERSIONS) && mainTablesNow.has(EVENTS) && mainMigrationDirs[mainMigrationDirs.length - 1]?.endsWith('_a9_1_claims_exchange_profile')
   const a91LaterProbes = await Promise.all(['adapter-mappings', 'eligibility-checks', 'xml', 'serializations', 'payloads'].map(async (p) => (await post(`${P(FD)}/${VD.versionId}/${p}`, {}, REG.who)).status))
   const noNetworkOrXml = !/xml|xsd|soap/i.test(moduleProduction) && !importSources.some((s) => /^node:(http|https|net|tls|dgram|dns)$|axios|undici|node-fetch/i.test(s))
+  // A9.2 T031 on this branch: the A9.2 files are those of main, the A9.2 service still reads A9.1 only through its two
+  // readers and performs no authorization, the route calls it after both permission checks, and its production
+  // importers are exactly the A9.2 route and the approved A9.3 consumer (D2).
+  const a92ServicePath = `${A92_DIR}/route.service.ts`
+  const a92RoutePath = `${A92_DIR}/route.route.ts`
+  const a92ServiceCode = committedCode(a92ServicePath)
+  const a92Importers = committedProductionCodeOf(['backend/src']).files.filter((f) => !f.startsWith('backend/src/integration/') && /claims-exchange-route\/route\.service\.ts'|from '\.\/route\.service\.ts'/.test(committedCode(f)))
+  const a92T031Reproved =
+    committedText(a92ServicePath) === committedText(a92ServicePath, 'origin/main') && committedText(a92RoutePath) === committedText(a92RoutePath, 'origin/main') &&
+    /import \{ getProfileScopeOn, getProfileVersionOn \} from '\.\.\/claims-exchange-profile\/claims-exchange-profile\.service\.ts'/.test(a92ServiceCode) &&
+    !/requireMemberPermission|getEffectivePermissions|requireOrganizationPermission|auth\.api|PERMISSION/.test(a92ServiceCode) &&
+    /\.get\('\/:facilityId\/claims-exchange-route-candidates\/:routeType\/:environment', canReadFacility, canReadProfile, async/.test(committedCode(a92RoutePath)) &&
+    sameSet(a92Importers, [`${MODULE_DIR}/exchange-intent.service.ts`, a92RoutePath]) &&
+    /import \{ selectRouteCandidateOf \} from '\.\.\/claims-exchange-route\/route\.service\.ts'/.test(committedCode(`${MODULE_DIR}/exchange-intent.service.ts`))
   const proved = (e: Entry): boolean => {
     const d = e.detail
     if (e.category === null) return false
@@ -2198,6 +2213,7 @@ async function main() {
         if (e.id === 'T007') return outOfScope.length === 0 && pathsInScope(listAfter(d, /^owner paths changed: (.*)$/))
         if (e.id === 'T009') return outOfScope.length === 0 && d.includes(`(${SCRIPT} = "${SCRIPT_COMMAND}")`) && same(scriptsAdded, [SCRIPT]) && scriptsChanged.length === 0 && pkgRest(pkgHead) === pkgRest(pkgMain) && lockOrFrontendPkg.length === 0
         if (e.id === 'T010') return outOfScope.length === 0 && pathsInScope(listAfter(d, /^outside §9: (.*)$/))
+        if (e.id === 'T031') return outOfScope.length === 0 && a92T031Reproved && /\((\S+) = \1\)$/.test(d)
         return false
       }
       if (e.outer === 'A9.1' && e.tags.length === 0) {
