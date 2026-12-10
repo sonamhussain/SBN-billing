@@ -2311,11 +2311,61 @@ async function main() {
             : `all ${nestedEvidence.length} original nested FAIL lines (A9.2 ${a92Top.length}, A9.1 ${a91Top.length}, A8.10 ${a810Top.length}, A8.9 levels ${nestedEvidence.filter((e) => e.outer === 'A8.9').length}, CRG-01B levels ${nestedEvidence.filter((e) => e.outer === 'CRG-01B').length}) are kept verbatim in backend/${evidenceLog}, each a documented branch-only item of its own level (${categoryCounts}) whose cause is re-proved on this branch down to A7.9; the A9.2 and A9.1 items carry written reasons; backend/${registerLog} lists all ${sourceRows.length} sources; ${REGISTER_DOC} holds all ${REQUIRED_SECTIONS.length} register sections`,
   )
   const merged = gitOk(`merge-base --is-ancestor ${headNow} origin/main`)
+  // T130 (FINAL architecture review, 2026-12-10): the pull request itself is proved, never assumed. GitHub's REST API must
+  // list exactly one open, non-draft, unmerged PR from this branch into main of this repository whose head is this run's
+  // exact pushed HEAD, and refs/pull/<n>/head on origin must agree. With no open PR the check FAILs as PENDING (a pre-PR
+  // execution claims no PR); an unreadable API FAILs as NOT VERIFIED. This lookup is the harness's only non-loopback
+  // connection and is made after T098 has judged this process's connections.
+  type OpenPull = { number: number; state: string; draft?: boolean; merged_at: string | null; base: { ref: string; repo: { full_name: string } | null }; head: { ref: string; sha: string; repo: { full_name: string } | null } }
+  const PR_REPO = 'sonamhussain/SBN-billing'
+  const originUrl = git('remote get-url origin')
+  const originIsRepo = originUrl === `https://github.com/${PR_REPO}` || originUrl === `https://github.com/${PR_REPO}.git`
+  let openPulls: OpenPull[] | null = null
+  let lookupProblem = ''
+  try {
+    const query = `state=open&head=${encodeURIComponent(`${PR_REPO.split('/')[0]}:${a93Branch}`)}&per_page=100`
+    const response = await fetch(`https://api.github.com/repos/${PR_REPO}/pulls?${query}`, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'sbn-regression-harness', 'x-github-api-version': '2022-11-28' },
+      signal: AbortSignal.timeout(20_000),
+    })
+    if (response.ok) {
+      const body: unknown = await response.json()
+      if (Array.isArray(body)) openPulls = body as OpenPull[]
+      else lookupProblem = 'the GitHub API answered with something other than a list'
+    } else lookupProblem = `the GitHub API answered HTTP ${response.status}${response.status === 403 || response.status === 429 ? ' (rate limit)' : ''}`
+  } catch (error) {
+    lookupProblem = `the GitHub API could not be reached (${error instanceof Error ? error.name : 'unknown error'})`
+  }
+  const pull = openPulls !== null && openPulls.length === 1 ? openPulls[0] : null
+  const pullRefSha = pull ? (gitArgs(['ls-remote', 'origin', `refs/pull/${pull.number}/head`]).split(/\s+/)[0] ?? '') : ''
+  const pullMismatches = pull
+    ? [
+        pull.state === 'open' ? '' : `state ${pull.state}`,
+        pull.draft === true ? 'draft' : '',
+        pull.merged_at === null ? '' : 'merged',
+        pull.base.ref === 'main' && pull.base.repo?.full_name === PR_REPO ? '' : `base ${pull.base.repo?.full_name ?? '?'}:${pull.base.ref}`,
+        pull.head.ref === a93Branch && pull.head.repo?.full_name === PR_REPO ? '' : `head branch ${pull.head.repo?.full_name ?? '?'}:${pull.head.ref}`,
+        pull.head.sha === headNow ? '' : `head ${pull.head.sha.slice(0, 12)} ≠ HEAD ${headNow.slice(0, 12)}`,
+        pullRefSha === headNow ? '' : `refs/pull/${pull.number}/head ${pullRefSha.slice(0, 12) || 'absent'} ≠ HEAD`,
+      ].filter(Boolean)
+    : []
+  const pullVerified = originIsRepo && pull !== null && pullMismatches.length === 0
+  const pullStatus = !originIsRepo
+    ? `origin is not ${PR_REPO}, so no PR can be verified`
+    : openPulls === null
+      ? `PR submission NOT VERIFIED: ${lookupProblem}; nothing is claimed`
+      : openPulls.length === 0
+        ? `PR submission PENDING: GitHub lists no open pull request from ${a93Branch}; this is a pre-PR execution and claims no PR`
+        : openPulls.length > 1
+          ? `more than one open pull request from ${a93Branch}: ${openPulls.map((p) => `#${p.number}`).join(', ')}`
+          : pullMismatches.length > 0
+            ? `open PR #${pull?.number} does not match: ${pullMismatches.join('; ')}`
+            : `open PR #${pull?.number} (not draft, unmerged) from ${a93Branch} into main of ${PR_REPO}; its head ${headNow.slice(0, 12)} is this run's exact pushed HEAD, per the API and refs/pull/${pull?.number}/head`
   check(
     'T130',
     'PR submitted; no self-merge',
-    branchMerges.length === 0 && !merged && registerFlat.includes('A10-RISK-01 stays OPEN.'),
-    `this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}): it goes to review as a pull request and is never merged by its author; the register keeps A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
+    pullVerified && branchMerges.length === 0 && !merged && registerFlat.includes('A10-RISK-01 stays OPEN.'),
+    `${pullStatus}; this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}): it is never merged by its author; the register keeps A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
   )
 
   say(`\n[${TAG}] run ${runId} — HEAD ${git('rev-parse HEAD')}`)

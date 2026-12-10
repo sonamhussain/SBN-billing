@@ -19,7 +19,18 @@ retrieval, no mapping, no dispatch and no A5 write.
     verification reader, and two safeguards were requested;
   - v3 incorporates those two safeguards only: the A4.3 commercial-coherence re-check, and the exact
     prior-authorization parent verification.
-- **Final confirmation:** **PENDING.**
+- **Final confirmation:** FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-10** by the
+  **architecture owner (auditor)**.
+  - Both v2 safeguards were accepted: the A4.3 commercial-coherence re-check, and the exact prior-authorization
+    parent verification.
+  - The synthetic membership-coherence test procedure was accepted, provided its fixtures are restored and their
+    original bytes verified.
+  - The review accepted trial run 48334683294 as trial evidence: 129/130 in both runs, T005 the only failure while
+    approval was pending, and E1–E8 PASS.
+  - One acceptance-harness correction was required before engineering FINAL PASS: T130 must prove the pull request
+    itself (see "Acceptance runs").
+  - Engineering FINAL PASS and merge authorization remain on HOLD until two official runs at the final pushed HEAD
+    pass 130/130.
 - **Implementation timing (disclosed):** the implementation was started on **2026-12-09**, after packet v3 was
   written and **before** FINAL ARCHITECTURE APPROVAL was given, by the head developer's decision. The architecture
   owner's v1 and v2 reviews had asked that no feature branch or product implementation begin before that approval.
@@ -194,6 +205,26 @@ third job compares their evidence (E1–E8).
 - The two prior-authorization relationship cases that the database itself makes impossible are executed through the
   pure relationship check, with a catalog proof of the constraint.
 - Commercial incoherence follows the accepted A5.2 corrupt-and-restore precedent on a synthetic membership.
+
+**T130 proves the pull request itself (correction required by the FINAL architecture review, 2026-12-10).**
+
+T130 PASSes only when all of the following hold:
+- the existing conditions: no merge commit on the branch, HEAD not on `main`, and A10-RISK-01 OPEN;
+- GitHub's REST API lists exactly one **open**, non-draft, unmerged pull request from `feature/a9-3-exchange-intent`
+  into `main` of `sonamhussain/SBN-billing`;
+- that pull request's head SHA equals this run's exact pushed HEAD;
+- `refs/pull/<number>/head` on `origin` equals the same HEAD.
+
+Every other outcome is a FAIL that says exactly what was found:
+- **PENDING:** no open pull request exists yet. Such a run is a **pre-PR execution**, and it claims no PR.
+- **NOT VERIFIED:** the API could not be read, for example because of a rate limit.
+- **A mismatch,** named field by field.
+
+The trial runs 21–24 (`48306768051`, `48315305880`, `48325151074`, `48334683294`) were pre-PR executions. Their T130
+did not check a pull request. The official runs are made after the pull request is opened, at its exact head.
+
+The lookup is the harness's only non-loopback connection. It is made after T098 has judged the connections of this
+process, and the module itself still opens none. Self-merge remains prohibited.
 
 ## Handoff
 
