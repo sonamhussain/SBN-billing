@@ -107,6 +107,7 @@ import { exceptionEscalationRouter } from './modules/exception-escalation/except
 import { exceptionClosureRouter } from './modules/exception-closure/exception-closure.route.ts'
 import { claimsExchangeProfileRouter } from './modules/claims-exchange-profile/claims-exchange-profile.route.ts'
 import { claimsExchangeRouteRouter } from './modules/claims-exchange-route/route.route.ts'
+import { exchangeIntentRouter } from './modules/exchange-intent/exchange-intent.route.ts'
 import { codingValidationRouter } from './modules/coding-validation/coding-validation.route.ts'
 
 export const app = express()
@@ -469,6 +470,7 @@ app.use('/api', codingValidationRouter)
 // only: no vault access, secret retrieval, test connection, send, inbox, queue or any outbound call.
 app.use('/api/facilities', claimsExchangeProfileRouter)
 app.use('/api/facilities', claimsExchangeRouteRouter)
+app.use('/api/encounters', exchangeIntentRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)
