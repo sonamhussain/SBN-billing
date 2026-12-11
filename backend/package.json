@@ -101,7 +101,8 @@
     "test:a8:exception-closure": "node --env-file=.env src/integration/a8-exception-closure/a8-exception-closure.integration.ts",
     "test:a9:integration-profile": "node --env-file=.env src/integration/a9-integration-profile/a9-integration-profile.integration.ts",
     "test:a9:route-selection": "node --env-file=.env src/integration/a9-route-selection/a9-route-selection.integration.ts",
-    "test:a9:exchange-intent": "node --env-file=.env src/integration/a9-exchange-intent/a9-exchange-intent.integration.ts"
+    "test:a9:exchange-intent": "node --env-file=.env src/integration/a9-exchange-intent/a9-exchange-intent.integration.ts",
+    "test:a9:dubai-claim-mapping": "node --env-file=.env src/integration/a9-dubai-claim-mapping/a9-dubai-claim-mapping.integration.ts"
   },
   "keywords": [],
   "author": "",
