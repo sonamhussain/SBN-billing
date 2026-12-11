@@ -87,6 +87,7 @@ import {
   sha256Of,
   stable,
   suiteLines,
+  type SuiteLine,
 } from './a94-support.ts'
 
 // A9.4 — focused acceptance for Dubai Claim Mapping & Schema Conformance (A9-DUBAI-MAP-1, packet v3, T001–T130).
@@ -1609,7 +1610,8 @@ async function main() {
   check(
     'T086',
     'No transport retry or queue registered',
-    queueTables.length === 0 && !/outbox|queue|enqueue|publish|emit\(|EventEmitter|bullmq|amqp|kafka|sqs|retry|setTimeout|setInterval|backoff/i.test(moduleProduction.code),
+    // `.emit(` is an event emission; the mapper's own XML element writer is a plain function named emit, called bare.
+    queueTables.length === 0 && !/outbox|queue|enqueue|publish|\.emit\(|EventEmitter|bullmq|amqp|kafka|sqs|retry|setTimeout|setInterval|backoff/i.test(moduleProduction.code),
     'no outbox, queue, job, retry or transmission table outside main\'s migrations; A9.4 code schedules, retries, enqueues, publishes or emits nothing',
   )
   const ownerTablesNow = await tableDigest(Object.keys(ownerTablesAtStart))
@@ -1646,7 +1648,8 @@ async function main() {
   check(
     'T089',
     'No A6/A7/A8 business record changed',
-    changedByReads.length === 0 && laterOwnerChanged.length === 0 && (await frozenRowOf(CD.submissionId)).length > 0 && !/\.(create|update|upsert|delete)(Many)?\(|\$executeRaw|INSERT |UPDATE |DELETE /.test(moduleProduction.code),
+    // A write is a model delegate call (tx.model.update(…)); createHash(…).update(…) feeds a digest and writes nothing.
+    changedByReads.length === 0 && laterOwnerChanged.length === 0 && (await frozenRowOf(CD.submissionId)).length > 0 && !/\.\w+\.(create|update|upsert|delete)(Many)?\(|\$executeRaw|INSERT |UPDATE |DELETE /.test(moduleProduction.code),
     `11 mapping GETs (conformant, external, production, synthetic route, V2, suspended, Abu Dhabi, profile-changed, corrected, missing, invalid) left all ${Object.keys(everyAfter).length} tables byte-identical (every A6 freeze, manifest, lifecycle and correction row included)${changedByReads.length ? ` — CHANGED: ${changedByReads.join(', ')}` : ''}; every A7 and A8 table is as before this run; A9.4 code writes nothing`,
   )
   check(
@@ -1845,8 +1848,11 @@ async function main() {
     'T102',
     'A9.5 must independently recheck release authority',
     !PACKET.identityKeys.some((k) => /approv|authori[sz]|release|permission|reviewer/i.test(k)) && registerFlat.includes('and recheck release authority independently. The identity carries no bytes.') &&
-      mappingBodies.every((b) => b.status !== 200 || b.body.transportAuthorized === false) && !/approvalDecisionId|reviewerUserId|releaseAuthority/.test(moduleProduction.code),
-    'the identity carries no approval, authority, release or reviewer field, so A9.5 cannot inherit one; the register binds A9.5 to recheck release authority independently; A9.4 reads no approval or reviewer',
+      mappingBodies.every((b) => b.status !== 200 || b.body.transportAuthorized === false) && !/reviewerUserId|releaseAuthority/.test(moduleProduction.code) &&
+      // The approval id is read exactly once: as A6.7's package-seal input (D3 step 3), never as an authority.
+      (moduleProduction.code.match(/approvalDecisionId/g) ?? []).length === 1 && /packageSealSha256\([^)]*approvalReviewEventId: submission\.approvalDecisionId,/.test(moduleProduction.code) &&
+      !PACKET.resultKeys.some((k) => /approv|reviewer|release/i.test(k)) && conformantBodies().every((b) => !/approv|reviewer/i.test(JSON.stringify(b.body.identity))),
+    'the identity carries no approval, authority, release or reviewer field, so A9.5 cannot inherit one; the register binds A9.5 to recheck release authority independently; A9.4 reads the approval id only once, as an input to the A6.7 package seal it recomputes (D3 step 3), and never reads a reviewer or release authority',
   )
   const writeProbes = await Promise.all(['POST', 'PUT', 'PATCH', 'DELETE'].map((m) => rawHttp(m, pathOf({ submissionId: CD.submissionId }), { Cookie: admin.cookie, 'Content-Type': 'application/json' }, '{}')))
   check(
@@ -1968,6 +1974,7 @@ async function main() {
     T004: "A9.3 'Clean, pushed, on current main, not stacked' requires the A9.3 feature branch and its origin; THIS branch's base, parity and stacking are proved by T006, T123 and T124 here",
     T007: "A9.3 'Exact §9 allowlist; no A1–A9.2 owner file' counts every path outside A9.3's own as an owner path; the A9.4 paths are this branch's §9 allowlist (T007 here), and no A1–A9.3 owner file is changed (T004, T005, T008)",
     T010: "A9.3 'No A9.4–A9.9 implementation' was written before A9.4 existed; A9.4 is the approved mapping package (packet v3), its only module is the dubai-claim-mapping module, and no A9.5–A9.9 writer exists (T007, T103–T106 here)",
+    T118: "A9.3 'A9.2 regression nested PASS' fails only by naming A9.2 T101, which counts A9.4's own synthetic XML fixture path; A9.2's files equal main's and hold no XML or XSD, re-proved by T116 and T125 here",
     T126: "A9.3 'The same exact pushed HEAD' compares HEAD with origin/feature/a9-3-…; THIS run's HEAD and parity are proved by T122 and T123 here",
     T127: "A9.3 'Clean tree in this run' requires the A9.3 tracking branch; THIS branch's clean tree is proved by T124 here",
     T129: "A9.3 'Every nested FAIL categorized and re-proved' re-proves each nested cause against the A9.3 branch; here every one is re-proved on this branch, down to A7.9 (T125)",
@@ -1994,16 +2001,31 @@ async function main() {
   const a810Text = verifiedBy(a91Digests, fileOf(a91Digests, 'a91-nested-a810-'))
   const a810Rows = suiteLines(a810Text ?? '', 'A8.10')
   const a810Verdict = (id: string) => a810Rows.find((row) => row.id === id)?.verdict ?? 'missing'
+  const A92_DIR = 'backend/src/modules/claims-exchange-route'
+  // A9.2 T101 'No XML/XSD import' also counts every changed path naming xml; on this branch the only one is A9.4's own
+  // synthetic golden-output fixture. Re-proved here: A9.2's files are exactly main's and hold no XML or XSD, every xml
+  // path is an A9.4 path outside A9.2's folder, and A9.2's own probes answered 404/404.
+  const failDetail = (rows: SuiteLine[], id: string) => rows.find((row) => row.id === id && row.verdict === 'FAIL')?.line.split(' FAIL - ').slice(1).join(' FAIL - ') ?? null
+  const a92Files = committedFiles(A92_DIR)
+  const xmlPaths = changedPaths.filter((p) => /xml|xsd/i.test(p))
+  const a92T101Detail = failDetail(a92Rows, 'T101')
+  const a92T101Reproved =
+    a92T101Detail === 'A9.2 code and paths hold no XML or XSD; xml, serialize under the A9.2 path answer 404/404' &&
+    a92Files.length > 0 && same(a92Files, committedFiles(A92_DIR, 'origin/main')) && a92Files.every((f) => committedText(f) === committedText(f, 'origin/main')) &&
+    !/xml|xsd/i.test(committedProductionCodeOf([A92_DIR]).code) && xmlPaths.length > 0 && xmlPaths.every((p) => ownPath(p) && !p.startsWith(`${A92_DIR}/`))
+  // A9.3 T118 'A9.2 regression nested PASS' fails only by naming A9.2 items that are branch-only here (A9.2 T101).
+  const a93T118Named = ((failDetail(a93Rows, 'T118') ?? '').match(/^undocumented A9\.2 failures: (.*)$/)?.[1] ?? '').split(', ').filter(Boolean)
+  const a93T118BranchOnly = a93T118Named.length > 0 && a93T118Named.every((id) => id === 'T101') && a92Verdict('T101') === 'FAIL' && a92T101Reproved
   check(
     'T116',
     'A9.3/2/1 substantive chain passes',
     a93Ran && a93Undocumented.length === 0 && Number(a93Summary?.[2]) - Number(a93Summary?.[1]) === a93Failing.length && a93Passing === 130 - a93Failing.length && a93Passing >= 120 &&
-      a93Verdict('T118') === 'PASS' && a92Text !== null && a92Verdict('T117') === 'PASS' && a92Verdict('T118') === 'PASS' && a91Text !== null,
+      (a93Verdict('T118') === 'PASS' || a93T118BranchOnly) && a92Text !== null && a92Verdict('T117') === 'PASS' && a92Verdict('T118') === 'PASS' && a91Text !== null,
     !a93Ran
       ? 'the A9.3 suite did not complete'
       : a93Undocumented.length > 0
         ? `undocumented A9.3 failures: ${a93Undocumented.join(', ')}`
-        : `${(a93Chain.output.match(/\[A9\.3\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A9.3] automated summary: ', 'A9.3 ')}; all ${a93Passing} substantive checks PASS and every failure (${a93Failing.join(', ')}) is a documented branch-only item; A9.3 T118 (A9.2 nested) ${a93Verdict('T118')}; A9.2 T117 (A9.1 nested) ${a92Verdict('T117')} and T118 (A8.10 nested) ${a92Verdict('T118')}, read from the logs verified against their printed digests`,
+        : `${(a93Chain.output.match(/\[A9\.3\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A9.3] automated summary: ', 'A9.3 ')}; all ${a93Passing} substantive checks PASS and every failure (${a93Failing.join(', ')}) is a documented branch-only item; A9.3 T118 (A9.2 nested) ${a93Verdict('T118')}${a93T118BranchOnly ? ` only for A9.2 ${a93T118Named.join(', ')} (A9.4's own XML fixture path; A9.2's files equal main's and hold no XML — re-proved here)` : ''}; A9.2 T117 (A9.1 nested) ${a92Verdict('T117')} and T118 (A8.10 nested) ${a92Verdict('T118')}, read from the logs verified against their printed digests`,
   )
   const chainIds = ['T101', 'T102', 'T103', 'T104', 'T105', 'T106', 'T107', 'T109']
   check(
@@ -2094,8 +2116,8 @@ async function main() {
   const CRGA_PATH: Level[] = [{ tag: 'CRG-01', aggregator: 'CRG-124', ids: { 'CRG-001': 'BRANCH', 'CRG-002': 'BRANCH', 'CRG-003': 'SCOPE', 'CRG-121': 'HEAD', 'CRG-124': 'AGGREGATE', 'CRG-127': 'HEAD' } }, ...A83_DOWN]
   const CRGB_A85_PATH: Level[] = [A85_LEVEL, ...A83_DOWN]
   const topCategory: Record<string, Record<string, Category>> = {
-    'A9.3': { T004: 'BRANCH', T007: 'SCOPE', T010: 'SCOPE', T126: 'HEAD', T127: 'HEAD', T129: 'AGGREGATE', T130: 'HEAD' },
-    'A9.2': { T003: 'HEAD', T004: 'BRANCH', T007: 'SCOPE', T009: 'SCOPE', T010: 'SCOPE', T031: 'SCOPE', T123: 'HEAD', T124: 'HEAD', T127: 'AGGREGATE' },
+    'A9.3': { T004: 'BRANCH', T007: 'SCOPE', T010: 'SCOPE', T118: 'AGGREGATE', T126: 'HEAD', T127: 'HEAD', T129: 'AGGREGATE', T130: 'HEAD' },
+    'A9.2': { T003: 'HEAD', T004: 'BRANCH', T007: 'SCOPE', T009: 'SCOPE', T010: 'SCOPE', T031: 'SCOPE', T101: 'SCOPE', T123: 'HEAD', T124: 'HEAD', T127: 'AGGREGATE' },
     'A9.1': { T005: 'BRANCH', T007: 'SCOPE', T008: 'SCOPE', T089: 'SCOPE', T121: 'SCOPE', T122: 'HEAD', T124: 'HEAD', T125: 'AGGREGATE' },
     'A8.10': { T008: 'BRANCH', T009: 'SCOPE', T010: 'SCOPE', T071: 'SCOPE', T117: 'SCOPE', T124: 'AGGREGATE', T125: 'HEAD', T126: 'HEAD', T128: 'HEAD' },
     'A8.9': { T001: 'BRANCH', T005: 'HEAD', T006: 'SCOPE', T010: 'SCOPE', T125: 'HEAD', T126: 'HEAD', T127: 'SCOPE', T128: 'AGGREGATE' },
@@ -2109,6 +2131,7 @@ async function main() {
     T009: "A9.2 'No dependency changed; one script added' requires its own script to be the one added; A9.4 adds exactly its own script and no dependency (T007, T114 here)",
     T010: "A9.2 'Diff within §9; app.ts one import and one use' applies A9.2's allowlist; A9.2's lines are on main since the A9.2 merge, and A9.4's own allowlist is proved by T007 here",
     T031: "A9.2 'A9.1 via its readers on the caller tx; no authz' requires the A9.2 route to be the only production importer of the A9.2 service; the A9.3 service and A9.4's owner readers are the approved consumers (A9.3 D2, A9.4 D6: selectRouteCandidateOf on the same transaction), and every other part of the check is re-proved on this branch with the A9.2 files unchanged from main",
+    T101: "A9.2 'No XML/XSD import' also counts every changed path naming xml; the only one is A9.4's synthetic golden-output fixture (§9 allowlist, T007 here), A9.2's files are exactly main's with no XML or XSD, and its probes answered 404",
     T123: "A9.2 'Both at the identical exact pushed HEAD' compares HEAD with origin/feature/a9-2-…; THIS run's identity is proved by T122 here",
     T124: "A9.2 'Clean tree in this run' requires the A9.2 tracking branch; THIS branch's clean tree is proved by T124 here",
     T127: "A9.2 'Every N/A item is justified' re-proves each nested cause against the A9.2 branch; here every one is re-proved on this branch, down to A7.9 (T125)",
@@ -2179,7 +2202,6 @@ async function main() {
   const CRGA_HARNESS = 'backend/src/integration/crg-01-coding-release/crg-01-coding-release.integration.ts'
   const A89_REGISTER = 'docs/A8_Exception_Closure.md'
   const A92_SCRIPT = 'test:a9:route-selection'
-  const A92_DIR = 'backend/src/modules/claims-exchange-route'
   const listAt = (ref: string, path: string, pattern: RegExp) => [...gitArgs(['show', `${ref}:${path}`]).matchAll(pattern)].map((m) => m[1])
   const errorsAt = (ref: string) => listAt(ref, 'backend/src/shared/errors/error.types.ts', /^\s+'([A-Z_]+)',/gm)
   const permissionsAt = (ref: string) => listAt(ref, 'backend/src/shared/authorization/authorization.types.ts', /^\s+'([A-Za-z_]+\.[A-Za-z_]+)',/gm)
@@ -2213,6 +2235,11 @@ async function main() {
     const d = e.detail
     if (e.category === null) return false
     if (e.category === 'AGGREGATE') {
+      // A9.3's second aggregator, over A9.2 alone: every A9.2 item it names is categorized and re-proved here.
+      if (e.outer === 'A9.3' && e.tags.length === 0 && e.id === 'T118') {
+        const named = listAfter(d, /^undocumented A9\.2 failures: (.*)$/)
+        return named.length > 0 && a93T118BranchOnly && same(named, a93T118Named) && named.every((id) => nestedEvidence.some((x) => x.outer === 'A9.2' && x.tags.length === 0 && x.id === id && x.category === 'SCOPE' && proved(x)))
+      }
       const aggregator = e.tags.length === 0 ? topAggregator[e.outer] : e.level?.aggregator
       if (e.id !== aggregator) return false
       if ((e.outer === 'A9.3' || e.outer === 'A9.2' || e.outer === 'A9.1' || e.outer === 'A8.10') && e.tags.length === 0) {
@@ -2259,6 +2286,7 @@ async function main() {
         if (e.id === 'T009') return outOfScope.length === 0 && typeof pkgMain.scripts?.[A92_SCRIPT] === 'string' && pkgHead.scripts?.[A92_SCRIPT] === pkgMain.scripts[A92_SCRIPT] && d.includes(`(${SCRIPT} = "${pkgMain.scripts[A92_SCRIPT]}")`) && pkgHead.scripts?.[SCRIPT] === SCRIPT_COMMAND && same(scriptsAdded, [SCRIPT]) && scriptsChanged.length === 0 && pkgRest(pkgHead) === pkgRest(pkgMain) && lockOrFrontendPkg.length === 0
         if (e.id === 'T010') return outOfScope.length === 0 && pathsInScope(listAfter(d, /^outside §9: (.*)$/))
         if (e.id === 'T031') return outOfScope.length === 0 && a92T031Reproved && /\((\S+) = \1\)$/.test(d)
+        if (e.id === 'T101') return outOfScope.length === 0 && a92T101Reproved && d === a92T101Detail
         return false
       }
       if (e.outer === 'A9.1' && e.tags.length === 0) {
