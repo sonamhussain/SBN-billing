@@ -22,14 +22,20 @@ method of the real standard is written anywhere.
   - v2 (10 December 2026) answered R1–R4, which the review accepted (C1–C4), and received CONDITIONAL ARCHITECTURE
     APPROVAL with two final corrections: S1 D9 duplicate binding rows, S2 executed T113/T114 frontend evidence;
   - v3 (10 December 2026) answers S1 and S2 only (C5, C6).
-- **Final confirmation:** **PENDING.** FINAL ARCHITECTURE APPROVAL of packet v3 has not yet been given. This register
-  records it when it is.
+- **Final confirmation:** FINAL ARCHITECTURE APPROVAL of packet **v3**, given on **2026-12-12** by the **architecture
+  owner (auditor)**, in the architecture-reviewer role, after review of the implementation at
+  `f6bf8dd1a8c06947850b37a4ea0e25f568f619b6` and of the evidence of GitHub Actions run 48779636031. Both final
+  corrections are approved: S1 (duplicate synthetic binding identity: matching A2.9 records are counted, not distinct
+  values) and S2 (frontend lint and build executed in both runs, original output retained). Architecture approval is
+  not engineering FINAL PASS: that follows the two official runs at the pull request's exact HEAD, and the module is
+  never merged by its author.
 - **Implementation timing (disclosed):** the implementation was started on **2026-12-10**, after packet v3 was
   written and **before** FINAL ARCHITECTURE APPROVAL was given, by the head developer's decision. The architecture
   owner's v2 review asked that no A9.4 product code begin before that approval. The implementation follows packet v3
   exactly, and the architecture owner reviews it at the pushed SHA; if the review changes v3, the code is adapted. A
   later approval does not make the original start gate retrospectively satisfied: the start-gate condition "no product
-  code before FINAL ARCHITECTURE APPROVAL" was not met.
+  code before FINAL ARCHITECTURE APPROVAL" was not met. The approval of 2026-12-12 did not change packet v3, and no
+  product code was adapted after it.
 - **V2 and the Dubai route (disclosed):** an `A6-SUBMISSION-2` freeze exists only under an ENABLED CRG validation
   scope. In this environment the only ENABLED scope is SYNTHETIC (a `SYN-` authority on an AE-DU facility); every DHA
   scope stays disabled. A9.1 accepts a `DUBAI_DHPO_ECLAIMLINK` configuration only on an AE-DU/DHA profile, so no V2
@@ -39,7 +45,7 @@ method of the real standard is written anywhere.
   rows. This is a limit of the present source data, not a change to the contract; no owner was changed to work around
   it. An HTTP-level V2 `SYNTHETIC_CONFORMANT` needs an ENABLED DHA scope, which is a separately approved CRG decision.
 
-## Confirmed decisions (packet v3, pending FINAL)
+## Confirmed decisions (packet v3, FINAL 2026-12-12)
 
 | ID | Point | Decision |
 |---|---|---|
