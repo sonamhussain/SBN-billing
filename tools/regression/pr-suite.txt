@@ -1,1 +1,1 @@
-test:a9:exchange-intent
+test:a9:dubai-claim-mapping

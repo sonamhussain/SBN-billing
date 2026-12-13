@@ -109,6 +109,7 @@ import { claimsExchangeProfileRouter } from './modules/claims-exchange-profile/c
 import { claimsExchangeRouteRouter } from './modules/claims-exchange-route/route.route.ts'
 import { exchangeIntentRouter } from './modules/exchange-intent/exchange-intent.route.ts'
 import { codingValidationRouter } from './modules/coding-validation/coding-validation.route.ts'
+import { dubaiClaimMappingRouter } from './modules/dubai-claim-mapping/map.route.ts'
 
 export const app = express()
 
@@ -471,6 +472,7 @@ app.use('/api', codingValidationRouter)
 app.use('/api/facilities', claimsExchangeProfileRouter)
 app.use('/api/facilities', claimsExchangeRouteRouter)
 app.use('/api/encounters', exchangeIntentRouter)
+app.use('/api/claim-submissions', dubaiClaimMappingRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)
