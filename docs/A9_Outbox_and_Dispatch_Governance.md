@@ -9,7 +9,7 @@ delivery, or asserts receipt, acceptance or payment.
 
 ## Approval record
 
-- **Contract:** `A9-OUTBOX-INTENT-1`, as specified in the A9.5 Contract Approval Packet **v3** (13 December 2026),
+- **Contract:** `A9-OUTBOX-INTENT-1`, as specified in the A9.5 Contract Approval Packet **v4** (14 December 2026),
   from the source document `SBN_A9_5_Durable_Outbox_and_Dispatch_Governance.docx` (09 December 2026).
 - **History:**
   - v1 (11 December 2026) received CONDITIONAL ARCHITECTURE APPROVAL with five corrections: C1 replay precedence,
@@ -18,8 +18,13 @@ delivery, or asserts receipt, acceptance or payment.
   - v2 (12 December 2026) answered C1–C5, which the review accepted, and received CONDITIONAL ARCHITECTURE APPROVAL
     with three final clarifications: K1 direct-SQL safety, K2 frozen-byte integrity, K3 current execution
     eligibility; Q15–Q17 and Q19 were accepted;
-  - v3 (13 December 2026) answers K1–K3 only, and raises Q21 and Q22.
-- **Final confirmation:** **PENDING.** Packet v3 has been sent to the architecture owner (auditor); no FINAL
+  - v3 (13 December 2026) answered K1–K3 only, and raised Q21 and Q22. It received CONDITIONAL ARCHITECTURE APPROVAL
+    on 14 December 2026: K2 (the service is the full canonical validator; SQL is a secondary fail-closed check) and K3
+    (`STAGED_SYNTHETIC` is recorded history, not current eligibility) were approved; K1 was approved in part, with two
+    corrections: Q21 writer credential isolation and Q22 role provisioning;
+  - v4 (14 December 2026) answers Q21 and Q22 only. It keeps K2, K3, every accepted decision and the 130 acceptance
+    tests.
+- **Final confirmation:** **PENDING.** Packet v4 has been sent to the architecture owner (auditor); no FINAL
   ARCHITECTURE APPROVAL has been given yet. T005 fails until it is recorded here with its date, the approver's role
   and the packet version.
 - **Implementation timing (disclosed):** the implementation was started on **2026-12-13**, after packet v3 was
@@ -27,7 +32,8 @@ delivery, or asserts receipt, acceptance or payment.
   states that nothing begins before that approval. The implementation follows packet v3 exactly, and the architecture
   owner reviews it at the pushed SHA; if the review changes v3, the code is adapted. A later approval does not make
   the original start gate retrospectively satisfied: the start-gate condition "no product code before FINAL
-  ARCHITECTURE APPROVAL" was not met.
+  ARCHITECTURE APPROVAL" was not met. The v3 review's Q21 and Q22 corrections were then applied to the same code and
+  are what packet v4 describes.
 - **Additions not in the packet (disclosed):**
   - two read-only evaluation exports, `evaluateOutboxRegistrationOf` and `evaluateOutboxEventOf`, which run the
     registration and event decisions on a caller's transaction without writing. They follow the A9.4 precedent of
@@ -62,7 +68,7 @@ delivery, or asserts receipt, acceptance or payment.
   - CRG-01 the submission coding reader of `coding-validation.service.ts`, by its exact owner name: one import and one
     call, in `outbox.service.ts`.
   - A9.2 `selectRouteCandidateOf`.
-  - Shared `lockRowForUpdateNowait`, `isLockUnavailable`, `withReadSnapshot`, `recordAuditEvent`, `concurrencyProbe`.
+  - Shared `lockRowForUpdate`, `isLockUnavailable`, `withReadSnapshot`, `recordAuditEvent`, `concurrencyProbe`.
 
 ## Scope (§9 allowlist, as delivered)
 
@@ -72,6 +78,8 @@ delivery, or asserts receipt, acceptance or payment.
   the unit tests `outbox.reducer.test.ts`, `outbox.validation.test.ts`;
 - one migration, the 70th: `backend/prisma/migrations/20261213090000_a9_5_claims_exchange_outbox/`;
 - the harness `backend/src/integration/a9-outbox-governance/`;
+- the writer provisioning script `backend/src/scripts/provision-claims-outbox-writer.ts` (Q22), run by the database
+  administrator or the deployment, never by the application or the migration;
 - this register.
 
 **Additive lines only:**
@@ -86,8 +94,12 @@ delivery, or asserts receipt, acceptance or payment.
 - `backend/src/scripts/verify-migration-replay.ts`: one changed filter line and an additive A9.5 block.
 
 **Unchanged:** every A1–A9.4 module, migration, harness, contract and record, and every CRG-01 boundary. There is no
-dependency and no frontend change. The migration creates one cluster role, idempotently; no other file creates or
-alters roles or grants.
+dependency and no frontend change. The migration creates no role and grants no role membership (Q22); only the
+provisioning script creates or alters the writer login.
+
+**Outside this branch (disclosed):** the regression workflow `.github/workflows/regression.yml` runs the provisioning
+script before and after the migrations when a branch carries it. That change is a separate tooling pull request,
+merged before this one; this branch does not edit the workflow.
 
 ## Contract register (`A9-OUTBOX-INTENT-1`)
 
@@ -101,7 +113,7 @@ alters roles or grants.
 | Human hold reasons (`PLACE_INTERNAL_HOLD` only) | `RELEASE_CHANGED`, `CORRECTION_REVIEW`, `SECURITY_REVIEW` |
 | Cancel reasons | `REQUEST_WITHDRAWN`, `SUPERSEDED_BY_CORRECTION`, `GOVERNANCE_DIRECTION` |
 | Lineage algorithm | `A9-OUTBOX-LINEAGE-1` |
-| Writer role | `sbn_claims_outbox_writer` (NOLOGIN, NOINHERIT, no password) |
+| Writer login | `sbn_claims_outbox_writer` (LOGIN, NOINHERIT, no administrative attribute, member of no role and with no member; its own credential, `CLAIMS_OUTBOX_DATABASE_URL`) |
 | Transport authority | `NOT_GRANTED`; every output carries `transportAuthorized: false` |
 
 **Intent view keys, in order:** `contractVersion`, `intentId`, `intentKind`, `submissionId`, `claimId`,
@@ -161,10 +173,18 @@ One additive migration, the 70th. **No frozen data is stored again:** only ids, 
   `mapping_chk`, `hold_chk` (NULL reason ⇒ synthetic route with a bound profile version; Dubai ⇒ a reason); events
   `contract_chk`, `sequence_chk`, `shape_chk` (event/reason combinations), `prior_chk`.
 - **Foreign keys:** thirteen, every one `ON DELETE RESTRICT`.
-- **Write boundary (D7b, K1):** writes on both tables are revoked from PUBLIC; only `sbn_claims_outbox_writer` holds
-  `SELECT, INSERT`. The first BEFORE INSERT trigger on each table, in invoker mode, refuses with `42501` any insert
-  whose `current_user` is not that role, the application login and the table owner included. The validation
-  functions are `SECURITY DEFINER` with a fixed `search_path`.
+- **Write boundary (D7b, K1, Q21):** writes on both tables are revoked from PUBLIC; only the writer login
+  `sbn_claims_outbox_writer` holds `SELECT, INSERT`. The first BEFORE INSERT trigger on each table, in invoker mode,
+  refuses with `42501` any insert whose `current_user` is not the writer, the application login and the table owner
+  included. The validation functions are `SECURITY DEFINER` with a fixed `search_path`.
+- **Writer privileges (Q21):** besides the two tables, the writer holds `SELECT` on the owner tables the write
+  transaction reads, `SELECT, INSERT` on `audit_events` (the journal row), and `EXECUTE` on
+  `claims_exchange_outbox_lock_row(target, row_id)`, a `SECURITY DEFINER` function that takes the claim or facility
+  row `FOR UPDATE NOWAIT` (a row lock needs `UPDATE`, which the writer never holds). It holds no `UPDATE`, `DELETE` or
+  `TRUNCATE` on any table.
+- **Provisioning check (Q22):** before it creates any object, the migration refuses (`42501`,
+  `claims_exchange_outbox_provisioning`) unless the writer exists as a LOGIN role with `NOINHERIT` and no
+  `SUPERUSER`, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`, and no role is a member of it or held by it.
 - **Intent insert guard:** takes `claims` then `facilities` `FOR UPDATE` (the service's order); checks SC1, SC3, SC4,
   SC5 and SC8; recomputes the payload digest, the manifest digest and the package seal with A6.7's own SQL formula;
   reads the frozen header fail-closed (D7c); requires the submission's latest A6.8 event to be the
@@ -183,7 +203,7 @@ One additive migration, the 70th. **No frozen data is stored again:** only ids, 
 
 **Stated limits (K2):** SQL is a secondary consistency check. `jsonb` keeps the last of duplicate keys and
 normalizes whitespace and order, so SQL never establishes canonical form. Canonical integrity is established only by
-the service, before the writer role is assumed.
+the service, before the writer login writes.
 
 ## State decision
 
@@ -256,11 +276,37 @@ intent, sequence, code and actor, and is never re-inserted.
   `TRANSITION_REFUSED` | `PREDECESSOR_MISMATCH` | `CONFLICT` | `INTEGRITY`. The internal check id (for example
   SC1–SC9) is never sent to the client.
 - **Journal:** action `claims_exchange_outbox.recorded`, entity `CLAIMS_EXCHANGE_OUTBOX_EVENT`, one row per accepted
-  event, in the same transaction, written after `RESET ROLE`. Its metadata holds ids, codes, sequence, route,
+  event, in the same transaction, written by the writer login. Its metadata holds ids, codes, sequence, route,
   environment, profile version, fingerprint, release event, lineage digest, contract and `transportAuthorized: false`.
   No row on a replay, a read or a refusal.
-- **Database permission:** the service assumes `sbn_claims_outbox_writer` with `SET LOCAL ROLE` only after every
-  check has passed, and only for its inserts. Locks and owner reads run as the ordinary login.
+- **Database permission (Q21):** every write transaction (its locks, its owner reads, its inserts and its journal row)
+  runs on a separate connection that logs in as `sbn_claims_outbox_writer` with its own credential. The application
+  login is not a member of the writer and cannot `SET ROLE` to it; the service never switches role. Reads, and the
+  wait for a busy row outside the transaction, use the application login.
+
+## Writer login and provisioning (Q21, Q22)
+
+- **Trust boundary.** Only a connection authenticated as `sbn_claims_outbox_writer` can insert an outbox row. The
+  credential is `CLAIMS_OUTBOX_DATABASE_URL`, held by the deployment beside, but separate from, the application's
+  `DATABASE_URL`; it is never logged, returned or stored in the repository. Without it the service writes nothing.
+- **Role membership.** The writer is a member of no role and no role is a member of it. The application login and the
+  migration owner hold no membership in it; the writer cannot assume the application login.
+- **Authorized invocation.** The A9.5 service is the only code that opens the writer connection, and only after
+  authentication, the `claimsOutbox.register` or `claimsOutbox.govern` permission and every service check have
+  passed. The database guards then re-check what SQL can check (K1, K2).
+- **Provisioning.** `provision-claims-outbox-writer.ts provision`, run by the database administrator or the
+  deployment with an administrator connection (`PROVISIONING_DATABASE_URL`, else `DATABASE_URL`), creates or re-asserts
+  the writer login and its attributes and password from `CLAIMS_OUTBOX_DATABASE_URL`, removes any membership, grants
+  `CONNECT` and schema `USAGE`, and, once the tables exist, grants the application login `SELECT` on them when it does
+  not own them. It is idempotent, prints no secret, and stops with a non-zero exit when the administrator cannot
+  create roles. The migration owner, the application login and the writer stay three separate privilege sets.
+- **Verification.** `provision-claims-outbox-writer.ts verify` checks, and fails closed on any failure: the migration
+  is applied; the tables and the lock function are owned by the migration owner and the writer owns nothing; the
+  writer's attributes and memberships; its privileges (INSERT only on the two tables and the journal, no UPDATE,
+  DELETE or TRUNCATE); role assumption under the writer's own credential (it logs in as itself, cannot `SET ROLE` to
+  the application login and cannot write an owner table); trigger enforcement (all nine A9.5 triggers enabled, and a
+  back-dated intent inserted by the writer itself is refused by the intent guard); and role assumption by the
+  application login, which must be refused. Migration replay is proved by `db:verify:replay`.
 - **Internal reader for A9.6 (D12):** `getOutboxIntentOf(intentId, tx)` returns the same view and ordered events,
   read-only on the caller's transaction, with no payload, mapped bytes or delivery reference. It reports the recorded
   disposition only and claims no eligibility.
@@ -277,11 +323,17 @@ external identifier value, code text, a credential or an endpoint. No network or
 
 ## Residual R-A95-1 (disclosed)
 
-A session that holds the application database login can itself `SET ROLE` the writer role, and a superuser can
-disable triggers. In development and CI the application login is a superuser. Under either, SQL alone cannot establish
-route usability, by design (K1). Closing this requires the deployment to run the application as a non-superuser login
-whose writer-role membership and credentials are custody-controlled. It is proposed as an A10 hardening item (Q21);
-this contract does not claim it.
+**v4 (after Q21).** An application login that is not a superuser can no longer write an outbox row: it holds no
+membership in the writer and cannot `SET ROLE` to it. Two holders stay outside the boundary:
+
+- **a holder of the writer credential itself** can insert rows directly. The database guards still refuse every row
+  that SQL can judge invalid, but SQL alone cannot establish route usability, by design (K1);
+- **a superuser** can assume any role and disable triggers. In development and CI the application login is a
+  superuser, so there the boundary is not established. `verify` fails on such a login and passes only with
+  `--allow-superuser-app-login`, which the regression workflow uses and which a deployment must not use.
+
+Custody of the writer credential, and running the application as a non-superuser login, are deployment controls. The
+production custody procedure is proposed as an A10 hardening item; this contract does not claim it.
 
 ## Acceptance runs
 
@@ -303,7 +355,8 @@ open pull request itself. Self-merge is prohibited.
   assertion.
 - **`STAGED_SYNTHETIC` is not current execution eligibility** (K3). A9.5 makes no claim about any gate after its
   recorded event.
-- **The database write boundary does not cover a holder of the application login or a superuser** (R-A95-1).
+- **The database write boundary does not cover a holder of the writer credential or a superuser** (R-A95-1). In
+  development and CI the application login is a superuser.
 - **SQL never establishes canonical decoding** (K2). Only the service does.
 - No financial fact.
 - **A10-RISK-01 stays OPEN.** No connection, credential activation, claim dispatch or payer transmission is authorized.

@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { DriverAdapterError } from '@prisma/driver-adapter-utils'
+import pg from 'pg'
 import { Prisma } from '../../../generated/prisma/client.ts'
 import { prisma } from '../../shared/database/prisma.ts'
 import type { DbClient } from '../../shared/database/database.types.ts'
@@ -43,6 +44,7 @@ import {
   recordOutboxEventDetail,
   registerOutboxIntentDetail,
 } from '../../modules/claims-exchange-outbox/outbox.service.ts'
+import { disconnectOutboxWriter } from '../../modules/claims-exchange-outbox/outbox.repository.ts'
 import {
   INTENT_VIEW_KEYS,
   LINEAGE_ALGORITHM,
@@ -86,7 +88,7 @@ import {
   type SuiteLine,
 } from './a95-support.ts'
 
-// A9.5 — focused acceptance for the Durable Outbox Intent (A9-OUTBOX-INTENT-1, packet v3, T001–T130).
+// A9.5 — focused acceptance for the Durable Outbox Intent (A9-OUTBOX-INTENT-1, packet v4, T001–T130).
 //
 // Every facility, regulatory profile, clinician, assignment, payer, contract, tariff, code, patient, Encounter, Claim,
 // line, diagnosis, pricing run, assessment, approval, freeze, lifecycle event and correction link is created through
@@ -132,6 +134,9 @@ const MISSING = '11111111-1111-4111-8111-111111111111'
 const MODULE_DIR = 'backend/src/modules/claims-exchange-outbox'
 const HARNESS_DIR = 'backend/src/integration/a9-outbox-governance'
 const REGISTER_DOC = 'docs/A9_Outbox_and_Dispatch_Governance.md'
+// Q22 — the administrator's provisioning and verification of the writer login (new, outside the module).
+const PROVISION_SCRIPT = 'backend/src/scripts/provision-claims-outbox-writer.ts'
+const PROVISION_COMMAND = 'node --env-file=.env src/scripts/provision-claims-outbox-writer.ts'
 // Packet v3 §2.4 — the five frozen boundary statements, verbatim (whitespace-normalized). T053, T098 and T108 require the
 // register to hold them; T129 records their digest in the evidence register so both official runs can be compared.
 const BOUNDARY_STATEMENTS = [
@@ -754,7 +759,10 @@ async function main() {
         { timeout: 120_000 },
       )
     } catch (e) {
-      message = String((e as Error)?.message ?? e)
+      const raw = String((e as Error)?.message ?? e)
+      // A raw-query failure reads as `<SQLSTATE> <database message>`, without the client's invocation boilerplate.
+      const code = raw.match(/Code: `([^`]+)`/)?.[1]
+      message = code ? `${code} ${raw.match(/Message: `([\s\S]*)`/)?.[1] ?? ''}`.trim() : raw.trim()
     }
     return { ...out, message }
   }
@@ -867,7 +875,7 @@ async function main() {
   )
   const registerAtHead = committedText(REGISTER_DOC)
   const registerFlat = registerAtHead.replace(/\s+/g, ' ')
-  const finalApproval = registerFlat.match(/FINAL ARCHITECTURE APPROVAL of packet \*\*v3\*\*, given on \*\*(\d{4}-\d{2}-\d{2})\*\* by the \*\*architecture owner \(auditor\)\*\*/)
+  const finalApproval = registerFlat.match(/FINAL ARCHITECTURE APPROVAL of packet \*\*v4\*\*, given on \*\*(\d{4}-\d{2}-\d{2})\*\* by the \*\*architecture owner \(auditor\)\*\*/)
   const timingDisclosed = registerFlat.includes('**Implementation timing (disclosed):** the implementation was started on **2026-12-13**, after packet v3 was written and **before** FINAL ARCHITECTURE APPROVAL was given, by the head developer\'s decision.')
   const decisionSections = ['## Schema decision', '## State decision', '## Permission decision']
   const firstAdding = (path: string) => gitArgs(['log', '--diff-filter=A', '--format=%H', 'origin/main..HEAD', '--', `:(top)${path}`]).split(/\r?\n/).filter(Boolean).pop() ?? ''
@@ -879,8 +887,8 @@ async function main() {
     finalApproval !== null && finalApproval[1] >= '2026-12-13' && timingDisclosed && decisionSections.every((s) => registerAtHead.includes(s)) && registerCommit !== '' && migrationCommit !== '' &&
       gitOk(`merge-base --is-ancestor ${registerCommit} ${migrationCommit}`) && !/\*\*Final confirmation:\*\* \*\*PENDING\.\*\*/.test(registerFlat),
     finalApproval
-      ? `${REGISTER_DOC} records FINAL ARCHITECTURE APPROVAL of packet v3 on ${finalApproval[1]} with the schema, state and permission decisions; committed (${registerCommit.slice(0, 7)}) no later than the migration (${migrationCommit.slice(0, 7)}); the early start is disclosed`
-      : `the register does not record a FINAL ARCHITECTURE APPROVAL of packet v3 (date, approver role, packet version)${/\*\*PENDING\.\*\*/.test(registerFlat) ? '; it still reads PENDING' : ''}; decision sections ${decisionSections.every((s) => registerAtHead.includes(s)) ? 'present' : 'MISSING'}; timing disclosure ${timingDisclosed ? 'present' : 'MISSING'}; register commit ${registerCommit.slice(0, 7) || 'none'}, migration commit ${migrationCommit.slice(0, 7) || 'none'}`,
+      ? `${REGISTER_DOC} records FINAL ARCHITECTURE APPROVAL of packet v4 on ${finalApproval[1]} with the schema, state and permission decisions; committed (${registerCommit.slice(0, 7)}) no later than the migration (${migrationCommit.slice(0, 7)}); the early start is disclosed`
+      : `the register does not record a FINAL ARCHITECTURE APPROVAL of packet v4 (date, approver role, packet version)${/\*\*PENDING\.\*\*/.test(registerFlat) ? '; it still reads PENDING' : ''}; decision sections ${decisionSections.every((s) => registerAtHead.includes(s)) ? 'present' : 'MISSING'}; timing disclosure ${timingDisclosed ? 'present' : 'MISSING'}; register commit ${registerCommit.slice(0, 7) || 'none'}, migration commit ${migrationCommit.slice(0, 7) || 'none'}`,
   )
   const contractRows = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${INTENTS} WHERE contract_version <> $1`, OUTBOX_CONTRACT)
   const contractEvents = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${EVENTS} WHERE contract_version <> $1`, OUTBOX_CONTRACT)
@@ -893,13 +901,37 @@ async function main() {
       [C1S, C1D, C1P].every((v) => v.contractVersion === OUTBOX_CONTRACT) && contractRows[0].n === 0 && contractEvents[0].n === 0 && c1Journal[0]?.after_state?.contractVersion === OUTBOX_CONTRACT,
     `${OUTBOX_CONTRACT} is the one literal of the types, the migration CHECKs, the register, the unit tests, every answer, every stored intent and event (${contractRows[0].n + contractEvents[0].n} rows differ) and the journal`,
   )
-  const ownPath = (p: string) => MODULE_FILES.includes(p) || p.startsWith(`${HARNESS_DIR}/`) || p === MIGRATION_FILE || EXTENSION_POINTS.includes(p) || p === REGISTER_DOC
+  const ownPath = (p: string) => MODULE_FILES.includes(p) || p.startsWith(`${HARNESS_DIR}/`) || p === MIGRATION_FILE || EXTENSION_POINTS.includes(p) || p === REGISTER_DOC || p === PROVISION_SCRIPT
   const outOfScope = changedPaths.filter((p) => !ownPath(p))
   const moduleNow = committedFiles(MODULE_DIR)
   const diffLines = (path: string) => gitArgs(['diff', 'origin/main...HEAD', '--', `:(top)${path}`]).split(/\r?\n/)
   const added = (path: string) => diffLines(path).filter((l) => /^\+(?!\+\+)/.test(l)).map((l) => l.slice(1).replace(/\r$/, ''))
   const removed = (path: string) => diffLines(path).filter((l) => /^-(?!--)/.test(l)).map((l) => l.slice(1).replace(/\r$/, ''))
-  const purelyAdditive = EXTENSION_POINTS.filter((p) => !['backend/package.json', 'backend/src/scripts/verify-migration-replay.ts', 'tools/regression/pr-suite.txt'].includes(p)).filter((p) => removed(p).length > 0)
+  // A one-line list or union extended in place (A1's permission line, the audit entity union) shows as one removed and one
+  // added line. It is still purely additive when the added line is the removed line with one inserted span that names only
+  // A9.5 vocabulary; every other removed line is a removal.
+  const inlineInsertion = (before: string, after: string) => {
+    if (after.length <= before.length) return null
+    let head = 0
+    while (head < before.length && before[head] === after[head]) head += 1
+    let tail = 0
+    while (tail < before.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1
+    if (head + tail !== before.length) return null
+    const inserted = after.slice(head, after.length - tail)
+    return /^(,\s*'claimsOutbox\.(register|govern|read)')+$|^\s*\|\s*'CLAIMS_EXCHANGE_OUTBOX_EVENT'$/.test(inserted) ? inserted : null
+  }
+  const inlineInsertions: string[] = []
+  const realRemovals = (p: string) => {
+    const pool = [...added(p)]
+    return removed(p).filter((line) => {
+      const at = pool.findIndex((a) => inlineInsertion(line, a) !== null)
+      if (at < 0) return true
+      inlineInsertions.push(`${p.split('/').pop()}: ${inlineInsertion(line, pool[at])?.trim()}`)
+      pool.splice(at, 1)
+      return false
+    })
+  }
+  const purelyAdditive = EXTENSION_POINTS.filter((p) => !['backend/package.json', 'backend/src/scripts/verify-migration-replay.ts', 'tools/regression/pr-suite.txt'].includes(p)).filter((p) => realRemovals(p).length > 0)
   const replayRemoved = removed('backend/src/scripts/verify-migration-replay.ts')
   const replayChangeOk = replayRemoved.length === 1 && added('backend/src/scripts/verify-migration-replay.ts').some((l) => l.startsWith(replayRemoved[0].replace(/\)+,?\s*$/, '')) && l.includes('!/^claims_exchange_outbox_/.test(table)'))
   const pkgHead = JSON.parse(committedText('backend/package.json') || '{}')
@@ -917,7 +949,7 @@ async function main() {
       same(scriptsChanged, ['test:unit']) && unitAppended && pkgRest(pkgHead) === pkgRest(pkgMain) && appAdded.length === 3 && appAdded.filter((l) => /claims-exchange-outbox\/outbox\.route\.ts|outboxSubmissionRouter|outboxIntentRouter/.test(l)).length === 3 &&
       removed('backend/src/app.ts').length === 0 && prSuite === SCRIPT,
     outOfScope.length === 0
-      ? `${changedPaths.length} path(s): the ${moduleNow.length} module files, the harness, the migration, the register and the additive extension points; nothing removed except the one replay filter line it extends${purelyAdditive.length ? ` — LINES REMOVED IN: ${purelyAdditive.join(', ')}` : ''}${replayChangeOk ? '' : ' — REPLAY FILTER CHANGE NOT AS EXPECTED'}; app.ts gains ${appAdded.length} line(s); scripts added ${scriptsAdded.join(', ') || 'none'}, changed ${scriptsChanged.join(', ') || 'none'}; the PR suite is ${prSuite || 'EMPTY'}`
+      ? `${changedPaths.length} path(s): the ${moduleNow.length} module files, the harness, the migration, the register, the writer provisioning script and the additive extension points; nothing removed except the one replay filter line it extends${inlineInsertions.length ? ` (one-line lists extended in place: ${inlineInsertions.join('; ')})` : ''}${purelyAdditive.length ? ` — LINES REMOVED IN: ${purelyAdditive.join(', ')}` : ''}${replayChangeOk ? '' : ' — REPLAY FILTER CHANGE NOT AS EXPECTED'}; app.ts gains ${appAdded.length} line(s); scripts added ${scriptsAdded.join(', ') || 'none'}, changed ${scriptsChanged.join(', ') || 'none'}; the PR suite is ${prSuite || 'EMPTY'}`
       : `outside §9: ${outOfScope.join(', ').slice(0, 300)}`,
   )
   const migrationBytesOf = (ref: string, dirs: string[]) => sha256Of(Buffer.from(dirs.map((dir) => gitArgs(['show', `${ref}:${dir}/migration.sql`])).join('\n')))
@@ -935,15 +967,44 @@ async function main() {
   const appliedCount = Number((replay.output.match(/(\d+) migrations applied cleanly/) ?? [])[1] ?? -1)
   const replaySummary = (replay.output.match(/(\d+) passed, (\d+) failed/) ?? []).slice(1).map(Number)
   const a95ReplayLines = replay.output.split(/\r?\n/).filter((l) => /claims_exchange_outbox_/.test(l))
+  // Q22 — the writer's provisioning is verified, never assumed. The administrator's verify run passes every check; where
+  // the application login is a superuser (development and CI) it fails exactly the one check that refuses such a login,
+  // and passes whole only with the flag that exists for that case. The migration's own provisioning check fails closed
+  // when the writer is missing, holds an administrative attribute or has a member (each planted in a rolled-back
+  // transaction, the block itself run as written in the committed migration).
+  const verifyStrict = run(`${PROVISION_COMMAND} verify`)
+  const verifyDev = run(`${PROVISION_COMMAND} verify --allow-superuser-app-login`)
+  const verifyLines = (output: string) => output.split(/\r?\n/).filter((l) => /^\[outbox-writer\] (PASS|FAIL) /.test(l))
+  const strictFails = verifyLines(verifyStrict.output).filter((l) => l.startsWith('[outbox-writer] FAIL '))
+  const [appLoginRow] = await prisma.$queryRawUnsafe<{ name: string; superuser: boolean }[]>(`SELECT current_user AS name, rolsuper AS superuser FROM pg_roles WHERE rolname = current_user`)
+  const strictOk = appLoginRow.superuser
+    ? verifyStrict.status === 1 && strictFails.length === 1 && /role assumption by the application login/.test(strictFails[0])
+    : verifyStrict.ok && strictFails.length === 0
+  const provisioningBlock = migrationSql.slice(migrationSql.indexOf('-- Q22 — fail closed before any object is created')).match(/DO \$\$[\s\S]*?\n\$\$;/)?.[0] ?? ''
+  const failClosed = async (prepare: string[]) =>
+    (
+      await rolledBack(async (tx) => {
+        for (const statement of prepare) await tx.$executeRawUnsafe(statement)
+        await tx.$executeRawUnsafe(provisioningBlock)
+        return 'ACCEPTED'
+      })
+    ).message
+  const provisioned = await failClosed([])
+  const closedMissing = await failClosed([`ALTER ROLE ${OUTBOX_WRITER_ROLE} RENAME TO sbn_a95_renamed_${runToken}`])
+  const closedAttribute = await failClosed([`ALTER ROLE ${OUTBOX_WRITER_ROLE} INHERIT`])
+  const closedMember = await failClosed([`CREATE ROLE sbn_a95_member_${runToken} NOLOGIN`, `GRANT ${OUTBOX_WRITER_ROLE} TO sbn_a95_member_${runToken}`])
+  const failClosedAll = [closedMissing, closedAttribute, closedMember].every((m) => /claims_exchange_outbox_provisioning/.test(m))
   check(
     'T009',
     'Scratch database replays every migration and guards successfully',
-    replay.ok && appliedCount === headMigrationDirs.length && replaySummary[1] === 0 && a95ReplayLines.length >= 20 && a95ReplayLines.every((l) => /PASS/.test(l)),
-    `the empty-scratch replay applied ${appliedCount} of ${headMigrationDirs.length} migrations with ${replaySummary[0] ?? '?'} catalog checks passed and ${replaySummary[1] ?? '?'} failed; ${a95ReplayLines.length} of them name the A9.5 triggers, CHECKs, keys, indexes and columns; the scratch database was dropped`,
+    replay.ok && appliedCount === headMigrationDirs.length && replaySummary[1] === 0 && a95ReplayLines.length >= 20 && a95ReplayLines.every((l) => /PASS/.test(l)) &&
+      strictOk && verifyDev.ok && verifyLines(verifyDev.output).length === 7 && verifyLines(verifyDev.output).every((l) => l.startsWith('[outbox-writer] PASS ')) &&
+      provisioningBlock !== '' && neverCommitted({ message: provisioned }) && failClosedAll && !/CREATE ROLE|GRANT\s+sbn_claims_outbox_writer\s+TO/i.test(migrationSql.replace(/--.*$/gm, '')),
+    `the empty-scratch replay applied ${appliedCount} of ${headMigrationDirs.length} migrations with ${replaySummary[0] ?? '?'} catalog checks passed and ${replaySummary[1] ?? '?'} failed; ${a95ReplayLines.length} of them name the A9.5 triggers, CHECKs, keys, indexes and columns; the scratch database was dropped; Q22: the administrator's verify (${verifyLines(verifyDev.output).filter((l) => l.startsWith('[outbox-writer] PASS ')).length}/7 with the development flag) checks the applied migration, ownership, the writer's attributes, memberships and privileges, role assumption under the writer's and the application's real credentials and trigger enforcement; without the flag it ${verifyStrict.ok ? 'passed' : `refused (${strictFails.length} FAIL: ${strictFails.map((l) => l.replace('[outbox-writer] FAIL ', '').split(':')[0]).join(', ')})`}${appLoginRow.superuser ? ` because the application login ${appLoginRow.name} is a superuser here (R-A95-1)` : ''}; the migration creates no role and grants no membership, and its provisioning check refuses a missing writer (${closedMissing.slice(0, 40)}), an INHERIT writer and a writer with a member (${failClosedAll ? 'each refused' : 'NOT ALL REFUSED'}) while accepting the provisioned one`,
   )
   const modulesAt = (ref: string) => gitArgs(['ls-tree', '-d', '--name-only', '--full-tree', ref, 'backend/src/modules/']).split(/\r?\n/).filter(Boolean)
   const newModules = modulesAt('HEAD').filter((m) => !modulesAt('origin/main').includes(m))
-  const laterPaths = changedPaths.filter((p) => /worker|dispatch|transport|inbound|acknowledg|remittance|payment|retry-queue|a9-6|a9-7|a9-8|a9-9/i.test(p))
+  const laterPaths = changedPaths.filter((p) => p !== REGISTER_DOC).filter((p) => /worker|dispatch|transport|inbound|acknowledg|remittance|payment|retry-queue|a9-6|a9-7|a9-8|a9-9/i.test(p))
   const routesDeclared = [...routeCode.matchAll(/\.(get|post|put|patch|delete)\(\s*'([^']+)'/g)].map((m) => `${m[1].toUpperCase()} ${m[2]}`)
   const laterImports = importSources.filter((s) => /^node:(worker_threads|child_process|cluster|http|https|net|tls|dgram|dns)$|axios|undici|node-fetch|cron|bull|amqp|kafka/i.test(s))
   check(
@@ -1130,11 +1191,11 @@ async function main() {
   const reviewEventsBefore = (await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM claim_review_events`))[0].n
   const CL_SYN = await registerHttp(CL)
   const reviewEventsAfter = (await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM claim_review_events`))[0].n
-  const c1Approval = (await prisma.$queryRawUnsafe<any[]>(`SELECT actor_user_id FROM claim_review_events WHERE id = $1::uuid`, C1.approvalId))[0]
+  const c1Approval = (await prisma.$queryRawUnsafe<any[]>(`SELECT reviewer_user_id FROM claim_review_events WHERE id = $1::uuid`, C1.approvalId))[0]
   check(
     'T026',
     'Separate approver remains mandatory upstream; A9.5 creates none',
-    c1Approval?.actor_user_id === B.id && B.id !== creatorId && reviewEventsAfter === reviewEventsBefore && CL_SYN.status === 201 && !intentColumns.some((c) => /approv|review/.test(c)) &&
+    c1Approval?.reviewer_user_id === B.id && B.id !== creatorId && reviewEventsAfter === reviewEventsBefore && CL_SYN.status === 201 && !intentColumns.some((c) => /approv|review/.test(c)) &&
       !/claim_review_events/.test(migrationSql.replace(/--.*$/gm, '')),
     `C1 was approved by B, not by its creator; registering CL wrote ${reviewEventsAfter - reviewEventsBefore} review events; the outbox stores no approval and never writes claim_review_events`,
   )
@@ -1528,12 +1589,58 @@ async function main() {
     eventDelete: await directSql((tx) => tx.$executeRawUnsafe(`DELETE FROM ${EVENTS} WHERE id = $1::uuid`, C1S.latestEventId)),
     withoutRole: await directRegistration({}, {}, [], false),
   }
+  // Q21 — bypass attempts under real credentials, each on its own connection in a rolled-back transaction: a probe login
+  // standing for the intended deployment application login (not a superuser, a member of nothing, SELECT on the two
+  // tables as a deployed application holds), and the writer login itself from CLAIMS_OUTBOX_DATABASE_URL. The probe is
+  // created for this run with a random password that is never printed, and dropped at once.
+  const attemptAs = async (url: string, statements: string[]) => {
+    const client = new pg.Client({ connectionString: url })
+    try {
+      await client.connect()
+      await client.query('BEGIN')
+      for (const statement of statements) await client.query(statement)
+      return 'ACCEPTED'
+    } catch (error) {
+      const e = error as { code?: string; message?: string }
+      return `${e?.code ?? 'ERROR'} ${String(e?.message ?? error).split('\n')[0]}`
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined)
+      await client.end().catch(() => undefined)
+    }
+  }
+  const probeRole = `sbn_a95_probe_${runToken}`
+  const probeUrl = new URL(process.env.DATABASE_URL as string)
+  probeUrl.username = probeRole
+  probeUrl.password = randomBytes(24).toString('hex')
+  await prisma.$executeRawUnsafe(`CREATE ROLE ${probeRole} LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '${probeUrl.password}'`)
+  await prisma.$executeRawUnsafe(`GRANT SELECT ON ${INTENTS}, ${EVENTS} TO ${probeRole}`)
+  const writerUrl = process.env.CLAIMS_OUTBOX_DATABASE_URL ?? ''
+  const bypass = {
+    probeSetRole: await attemptAs(probeUrl.toString(), [`SET ROLE ${OUTBOX_WRITER_ROLE}`]),
+    probeIntent: await attemptAs(probeUrl.toString(), [`INSERT INTO ${INTENTS} (id) VALUES (gen_random_uuid())`]),
+    probeEvent: await attemptAs(probeUrl.toString(), [`INSERT INTO ${EVENTS} (id) VALUES (gen_random_uuid())`]),
+    probeRead: await attemptAs(probeUrl.toString(), [`SELECT count(*) FROM ${INTENTS}`]),
+    writerUpdate: await attemptAs(writerUrl, [`UPDATE ${INTENTS} SET id = id WHERE id = '${C1S.intentId}'`]),
+    writerDelete: await attemptAs(writerUrl, [`DELETE FROM ${EVENTS} WHERE id = '${C1S.latestEventId}'`]),
+    writerTruncate: await attemptAs(writerUrl, [`TRUNCATE ${EVENTS}`]),
+    writerSetApp: await attemptAs(writerUrl, [`SET ROLE ${appLoginRow.name}`]),
+    writerOwnerWrite: await attemptAs(writerUrl, [`UPDATE claims SET created_at = created_at WHERE id = '${C1.claimId}'`]),
+    writerOwnerLock: await attemptAs(writerUrl, [`SELECT id FROM claims WHERE id = '${C1.claimId}' FOR UPDATE`]),
+  }
+  await prisma.$executeRawUnsafe(`DROP OWNED BY ${probeRole}`)
+  await prisma.$executeRawUnsafe(`DROP ROLE ${probeRole}`)
+  const writerMembers = (await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM pg_auth_members a JOIN pg_roles r ON r.oid = a.roleid OR r.oid = a.member WHERE r.rolname = $1`, OUTBOX_WRITER_ROLE))[0].n
+  // The API's own registrations (C1S and the rest, 201) passed the write boundary, which admits only current_user = the
+  // writer; the module never switches role, so they were written on the writer's own login.
+  const switchesRole = /SET\s+(LOCAL\s+)?ROLE|RESET\s+ROLE/i.test(moduleProduction.code)
+  const denied = (m: string) => m.startsWith('42501 ')
+  const bypassRefused = Object.entries(bypass).every(([name, m]) => (name === 'probeRead' ? m === 'ACCEPTED' : denied(m)))
   check(
     'T068',
     'No-op UPDATE and DELETE refused on both new tables',
     Object.values(mutations).every((m) => m !== '') && /append-only|claims_exchange_outbox_boundary/.test(mutations.intentUpdate) && /append-only|claims_exchange_outbox_boundary/.test(mutations.eventDelete) &&
-      /claims_exchange_outbox_boundary/.test(mutations.withoutRole),
-    `a no-op UPDATE and a DELETE on each table are refused (${mutations.intentUpdate.slice(0, 50)}); an insert outside the writer role is refused by the write boundary (${mutations.withoutRole.slice(0, 50)})`,
+      /claims_exchange_outbox_boundary/.test(mutations.withoutRole) && writerUrl !== '' && bypassRefused && writerMembers === 0 && !switchesRole && C1S.registeredDisposition === 'STAGED_SYNTHETIC',
+    `a no-op UPDATE and a DELETE on each table are refused (${mutations.intentUpdate.slice(0, 50)}); an insert outside the writer is refused by the write boundary (${mutations.withoutRole.slice(0, 50)}); Q21 under real credentials: a non-superuser application login that is a member of nothing reads the tables but cannot SET ROLE to the writer (${bypass.probeSetRole.slice(0, 60)}) or insert (${bypass.probeIntent.slice(0, 50)}); the writer login itself cannot UPDATE, DELETE or TRUNCATE the outbox (${bypass.writerUpdate.slice(0, 50)}), SET ROLE to the application login, or write or lock an owner row (${bypass.writerOwnerLock.slice(0, 50)}); ${writerMembers} role(s) are members of the writer or held by it; the module never switches role (${switchesRole ? 'IT DOES' : 'no SET ROLE'}), so the API's accepted registrations passed the boundary on the writer's own login${appLoginRow.superuser ? `; the application login ${appLoginRow.name} is a superuser in this environment and stays outside the boundary (R-A95-1)` : ''}${bypassRefused ? '' : ` — NOT REFUSED: ${Object.entries(bypass).filter(([name, m]) => (name === 'probeRead' ? m !== 'ACCEPTED' : !denied(m))).map(([name, m]) => `${name}=${m.slice(0, 60)}`).join('; ')}`}`,
   )
   const truncations = [
     await directSql((tx) => tx.$executeRawUnsafe(`TRUNCATE ${EVENTS}`)),
@@ -1978,8 +2085,9 @@ async function main() {
   check('T105', 'No unexplained HTTP 5xx or PostgreSQL client warning', serverErrors === 0 && driverWarnings.length === 0 && logWarnings === 0 && connectionResets === 0,
     `${serverErrors} unexplained 5xx (${explainedServerErrors} during the deliberate outage only), ${driverWarnings.length} client warnings in this process and ${logWarnings} in the server log, ${connectionResets} connection resets`)
   const coherence = await prisma.$queryRawUnsafe<{ n: number }[]>(
-    `SELECT count(*)::int AS n FROM ${INTENTS} i JOIN claims c ON c.id = i.claim_id JOIN facilities f ON f.id = i.facility_id JOIN organization_memberships m ON m.id = i.recorded_by_membership_id
-      WHERE c.organization_id <> i.organization_id OR f.organization_id <> i.organization_id OR m.organization_id <> i.organization_id`,
+    `SELECT count(*)::int AS n FROM ${INTENTS} i JOIN claims c ON c.id = i.claim_id JOIN encounters en ON en.id = c.encounter_id JOIN facilities cf ON cf.id = en.facility_id
+      JOIN facilities f ON f.id = i.facility_id JOIN organization_memberships m ON m.id = i.recorded_by_membership_id
+      WHERE cf.organization_id <> i.organization_id OR f.organization_id <> i.organization_id OR m.organization_id <> i.organization_id`,
   )
   const eventCoherence = await prisma.$queryRawUnsafe<{ n: number }[]>(
     `SELECT count(*)::int AS n FROM ${EVENTS} e JOIN ${INTENTS} i ON i.id = e.intent_id JOIN organization_memberships m ON m.id = e.actor_membership_id WHERE e.organization_id <> i.organization_id OR m.organization_id <> i.organization_id`,
@@ -2117,7 +2225,7 @@ async function main() {
   const a94Category: Record<string, { category: Category; reason: string }> = {
     T006: { category: 'BRANCH', reason: "A9.4 'Feature branch based on clean synchronized main' requires the A9.4 feature branch name; THIS branch's base and parity are proved by T001 and T127 here" },
     T007: { category: 'SCOPE', reason: "A9.4 'Scope allowlist excludes A9.5–A9.9 writers' was written before A9.5 existed; A9.5 is the approved durable outbox intent writer (packet v3), its paths are this branch's §9 allowlist (T007 here) and no A9.6–A9.9 path exists (T010)" },
-    T009: { category: 'SCOPE', reason: "A9.4 'No new schema migration unless separately approved' counts the A9.5 migration, which packet v3 approves; it is the only one, additive, and every earlier checksum is unchanged (T008, T009 here)" },
+    T009: { category: 'SCOPE', reason: "A9.4 'No new schema migration unless separately approved' counts the A9.5 migration, which packet v4 approves; it is the only one, additive, and every earlier checksum is unchanged (T008, T009 here)" },
     T086: { category: 'SCOPE', reason: "A9.4's no-outbox statement counts the two A9.5 tables; they are the approved A9.5 outbox (T008 here) and A9.4's own code is unchanged from main (T051, T120 here)" },
     T115: { category: 'SCOPE', reason: "A9.4 'Migration status/hash parity retained' requires the migration set to equal main's; this branch adds exactly the approved A9.5 migration and every earlier file and checksum is unchanged (T008, T123 here)" },
     T116: { category: 'AGGREGATE', reason: "A9.4 'A9.3/2/1 substantive chain passes' names only nested items whose causes are re-proved here (T125)" },
@@ -2343,4 +2451,4 @@ main()
     }
     process.exitCode = 1
   })
-  .finally(() => prisma.$disconnect())
+  .finally(() => Promise.all([prisma.$disconnect(), disconnectOutboxWriter()]))

@@ -1,4 +1,4 @@
--- A9.5 — Durable Outbox: Dispatch Governance & Immutable Route Binding (contract A9-OUTBOX-INTENT-1, packet v3)
+-- A9.5 — Durable Outbox: Dispatch Governance & Immutable Route Binding (contract A9-OUTBOX-INTENT-1, packet v4)
 --
 -- Creates exactly two append-only tables: claims_exchange_outbox_intents (one governed, duplicate-safe internal dispatch
 -- intent for one exact A6.7 frozen submission on one registered route and environment) and
@@ -8,8 +8,34 @@
 -- database time, the frozen scope (SC1, SC3, SC4, SC5, SC8, SC9), the frozen digests and seal, the A6.8 release, the A6.9
 -- lineage, the acting membership and its permission, the predecessor chain, the sequence and the transition, a
 -- commit-time check that every intent has exactly one REGISTER_INTENT, append-only and TRUNCATE triggers, and the K1
--- write boundary (one NOLOGIN writer role). No applied migration is modified and no existing table is altered.
+-- write boundary for the separate writer login. No applied migration is modified and no existing table is altered.
 --
+-- Q22 — this migration creates no role and grants no role membership. The writer login sbn_claims_outbox_writer is
+-- provisioned beforehand by the database administrator or the deployment process
+-- (backend/src/scripts/provision-claims-outbox-writer.ts). The migration only verifies it, fails closed when it is
+-- missing or unsafe, and grants the writer its table privileges as the owner of those tables.
+
+-- Q22 — fail closed before any object is created: the writer must exist, log in, hold no administrative attribute, and
+-- no role may be a member of it (Q21: no other login can SET ROLE to it); it is itself a member of no role.
+DO $$
+DECLARE
+  writer pg_roles%ROWTYPE;
+BEGIN
+  SELECT * INTO writer FROM pg_roles WHERE rolname = 'sbn_claims_outbox_writer';
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'claims_exchange_outbox_provisioning: the role sbn_claims_outbox_writer must be provisioned by the database administrator before this migration'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF NOT writer.rolcanlogin OR writer.rolsuper OR writer.rolcreaterole OR writer.rolcreatedb OR writer.rolreplication OR writer.rolbypassrls OR writer.rolinherit THEN
+    RAISE EXCEPTION 'claims_exchange_outbox_provisioning: sbn_claims_outbox_writer must be LOGIN, NOINHERIT and hold no SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS attribute'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_auth_members WHERE roleid = writer.oid OR member = writer.oid) THEN
+    RAISE EXCEPTION 'claims_exchange_outbox_provisioning: no role may be a member of sbn_claims_outbox_writer, and it may be a member of no role'
+      USING ERRCODE = 'insufficient_privilege';
+  END IF;
+END
+$$;
 -- A9.5 records an INTERNAL governance intent only. It is not a deliverable claim payload: no claim bytes, mapped bytes,
 -- output digest, schema package, delivery reference or PHI is stored. STAGED_SYNTHETIC is a recorded internal
 -- disposition, never permission to send and never current execution eligibility. Nothing here dispatches, schedules,
@@ -19,9 +45,10 @@
 -- formula and reads the frozen header fail-closed through jsonb; jsonb keeps the last of duplicate keys and normalizes
 -- order and whitespace, so SQL never establishes canonical form. The service is the only full validator.
 --
--- K1: route usability is NOT evaluated in SQL. Only the NOLOGIN role sbn_claims_outbox_writer may insert; the validated
--- service assumes it (SET LOCAL ROLE) only for its inserts. Residual R-A95-1: a holder of the application login can SET
--- ROLE the writer, and a superuser can disable triggers; closing that is an A10 deployment item (Q21).
+-- K1/Q21: route usability is NOT evaluated in SQL. Only the separate writer login sbn_claims_outbox_writer may insert;
+-- only the validated A9.5 write path holds its credential, and no other role can SET ROLE to it. Residual R-A95-1 (v4):
+-- a holder of the writer credential itself, or a superuser (who can assume any role and disable triggers), is outside
+-- this boundary.
 
 -- CreateTable
 CREATE TABLE "claims_exchange_outbox_intents" (
@@ -281,23 +308,49 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql STABLE;
 
--- D7b (K1) — the write boundary. One NOLOGIN, NOINHERIT role, created idempotently (Q22): no password, no secret. Writes
--- on both tables are revoked from PUBLIC; only the writer role holds INSERT (and SELECT, for RETURNING). The migrating
--- login is granted the role so the validated service can SET LOCAL ROLE to it for its inserts.
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'sbn_claims_outbox_writer') THEN
-    CREATE ROLE sbn_claims_outbox_writer NOLOGIN NOINHERIT;
-  END IF;
-END
-$$;
-
+-- D7b (K1, Q21) — the write boundary. The writer is a separate login with its own credential, used only by the A9.5
+-- write path, whose whole transaction (locks, owner reads, inserts, journal) runs on that login's connection. Writes on
+-- both tables are revoked from PUBLIC; only the writer holds INSERT (and SELECT, for RETURNING). The application login
+-- is granted nothing here and is never a member of the writer.
 REVOKE ALL ON "claims_exchange_outbox_intents", "claims_exchange_outbox_events" FROM PUBLIC;
 GRANT SELECT, INSERT ON "claims_exchange_outbox_intents", "claims_exchange_outbox_events" TO sbn_claims_outbox_writer;
-GRANT sbn_claims_outbox_writer TO CURRENT_USER;
+
+-- Q21 — least privilege for the rest of the write transaction: read-only access to exactly the owner tables the A9.5
+-- decision reads through the owner readers (A6.7, A6.8, A6.9, CRG-01, A9.1/A9.2, A9.4 and A1/A2), and the journal row.
+-- No UPDATE, DELETE or TRUNCATE on any table. The Claim and facility rows are locked only through the function below.
+GRANT SELECT ON
+  "claims", "claim_freezes", "claim_freeze_evidence_manifests", "claim_freeze_lifecycle_events", "claim_correction_links",
+  "encounters", "patients", "pre_claim_readiness_assessments", "validation_runs", "validation_findings",
+  "facilities", "facility_regulatory_profiles", "external_identifiers", "organization_memberships", "user",
+  "claims_exchange_profile_versions", "claims_exchange_profile_events",
+  "crg_code_system_datasets", "crg_code_system_rights", "crg_release_code_memberships", "crg_release_imports",
+  "crg_validation_code_receipts", "crg_validation_receipt_manifests", "crg_validation_scopes",
+  "reference_datasets", "reference_dataset_versions"
+  TO sbn_claims_outbox_writer;
+GRANT SELECT, INSERT ON "audit_events" TO sbn_claims_outbox_writer;
+
+-- Q21 — the B1/B2 row locks of the write path. A row lock needs UPDATE privilege on its table, which the writer must not
+-- hold; this function takes exactly the Claim or the facility row FOR UPDATE NOWAIT for the caller's transaction and
+-- nothing else (a busy row raises 55P03, as the shared helper does). Only the writer may execute it.
+CREATE OR REPLACE FUNCTION claims_exchange_outbox_lock_row(target text, row_id uuid)
+RETURNS boolean AS $$
+BEGIN
+  IF target = 'claims' THEN
+    PERFORM 1 FROM "claims" WHERE "id" = row_id FOR UPDATE NOWAIT;
+  ELSIF target = 'facilities' THEN
+    PERFORM 1 FROM "facilities" WHERE "id" = row_id FOR UPDATE NOWAIT;
+  ELSE
+    RAISE EXCEPTION 'claims_exchange_outbox_lock: % is not lockable', target USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN FOUND;
+END;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp;
+
+REVOKE ALL ON FUNCTION claims_exchange_outbox_lock_row(text, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION claims_exchange_outbox_lock_row(text, uuid) TO sbn_claims_outbox_writer;
 
 -- D7b — the first BEFORE INSERT trigger on each table, in invoker mode (its name sorts first): any insert whose
--- current_user is not the writer role is refused with 42501, the application login and the table owner included.
+-- current_user is not the writer login is refused with 42501, the application login and the table owner included.
 CREATE OR REPLACE FUNCTION claims_exchange_outbox_write_boundary()
 RETURNS TRIGGER AS $$
 BEGIN

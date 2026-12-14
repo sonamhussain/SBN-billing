@@ -3124,7 +3124,7 @@ model ClaimsExchangeProfileEvent {
 // on one registered route and environment. Append-only; disposition and hold kind are derived from the events, never
 // stored. facility_id and facility_regulatory_profile_id are the FROZEN header's. Only ids, codes, digests and database
 // times are stored: no claim bytes, mapped bytes, output digest, schema package or PHI. The mapping columns are CHECKed
-// NULL under this contract. Inserts are allowed only to the NOLOGIN writer role (K1).
+// NULL under this contract. Inserts are allowed only to the separate writer login (K1, Q21).
 model ClaimsExchangeOutboxIntent {
   id                          String   @id @default(uuid()) @db.Uuid
   organizationId              String   @map("organization_id") @db.Uuid
@@ -3179,7 +3179,7 @@ model ClaimsExchangeOutboxIntent {
 
 // A9.5 — one internal event of an outbox intent, in intent-local sequence: REGISTER_INTENT, PLACE_INTERNAL_HOLD,
 // CLEAR_INTERNAL_HOLD or CANCEL_INTENT. Each names exactly its predecessor (a partial unique index allows one successor
-// per event). Append-only; inserts only by the NOLOGIN writer role (K1).
+// per event). Append-only; inserts only by the separate writer login (K1, Q21).
 model ClaimsExchangeOutboxEvent {
   id                String   @id @default(uuid()) @db.Uuid
   intentId          String   @map("intent_id") @db.Uuid

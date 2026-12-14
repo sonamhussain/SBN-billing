@@ -17,8 +17,9 @@ export type { Environment, RouteType }
 
 export const OUTBOX_CONTRACT = 'A9-OUTBOX-INTENT-1' as const
 export const LINEAGE_ALGORITHM = 'A9-OUTBOX-LINEAGE-1' as const
-// D7b (K1) — the only database role that may insert into the two outbox tables. NOLOGIN, no password; the service
-// assumes it with SET LOCAL ROLE only after full validation, for its inserts only.
+// D7b (K1, Q21) — the only database login that may insert into the two outbox tables. It is provisioned by the
+// database administrator (Q22) with its own credential, which only the A9.5 write path holds; no other role is a member
+// of it, so the application login can never assume it.
 export const OUTBOX_WRITER_ROLE = 'sbn_claims_outbox_writer' as const
 
 export const intentKinds = ['CLAIM_SUBMISSION'] as const

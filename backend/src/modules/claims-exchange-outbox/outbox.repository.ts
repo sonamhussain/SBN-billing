@@ -1,11 +1,13 @@
-import { Prisma } from '../../../generated/prisma/client.ts'
+import { PrismaPg } from '@prisma/adapter-pg'
+import { Prisma, PrismaClient } from '../../../generated/prisma/client.ts'
 import { prisma } from '../../shared/database/prisma.ts'
 import type { DbClient } from '../../shared/database/database.types.ts'
+import { serializedAdapter } from '../../shared/database/serialized-transactions.ts'
 
 // A9.5 — Prisma access for the two append-only outbox tables. The only writes are the two inserts, made with an explicit
 // column list that omits recorded_at (the database's own transaction time) and the mapping columns (NULL by CHECK), and
-// only while the transaction has assumed the writer role (D7b). Reads run as the ordinary login. The A1 membership row is
-// only read. Table names are fixed in code; nothing here takes a table, column or role name from input.
+// only on the separate writer login's connection (D7b, Q21). Reads outside a write run as the ordinary login. The A1
+// membership row is only read. Table names are fixed in code; nothing here takes a table, column or role name from input.
 
 const intentSelect = {
   id: true,
@@ -75,16 +77,33 @@ export async function readSnapshotInstant(db: DbClient): Promise<string> {
   return row.at
 }
 
-// ---- D7b — the write boundary -------------------------------------------------------------------------------------
+// ---- D7b, Q21 — the write boundary --------------------------------------------------------------------------------
 
-// Assumes the NOLOGIN writer role for the rest of this transaction, or until resetRole. SET LOCAL ends with the
-// transaction, including a rollback or a retry.
-export async function assumeWriterRole(db: DbClient): Promise<void> {
-  await db.$executeRaw`SET LOCAL ROLE sbn_claims_outbox_writer`
+// The separate writer login's own client. Its credential (CLAIMS_OUTBOX_DATABASE_URL) is provisioned by the database
+// administrator (Q22), read only here, and used only for the A9.5 write transaction. It is created on first use, so a
+// process that never writes to the outbox never opens it; without the credential every write fails closed and nothing
+// is written. The ordinary application login is never a member of the writer and cannot assume it.
+let writerClient: PrismaClient | null = null
+export function outboxWriter(): PrismaClient {
+  if (writerClient) return writerClient
+  const connectionString = process.env.CLAIMS_OUTBOX_DATABASE_URL
+  if (!connectionString) throw new Error('CLAIMS_OUTBOX_DATABASE_URL is required for an A9.5 outbox write; nothing was written')
+  writerClient = new PrismaClient({ adapter: serializedAdapter(new PrismaPg({ connectionString })) })
+  return writerClient
 }
 
-export async function resetRole(db: DbClient): Promise<void> {
-  await db.$executeRaw`RESET ROLE`
+export async function disconnectOutboxWriter(): Promise<void> {
+  const client = writerClient
+  writerClient = null
+  if (client) await client.$disconnect()
+}
+
+// B1/B2 on the writer's transaction: the Claim or the frozen facility row FOR UPDATE NOWAIT through the migration's
+// claims_exchange_outbox_lock_row, because the writer holds no UPDATE privilege. false when the row does not exist; a
+// busy row raises 55P03 exactly as the shared lockRowForUpdateNowait does.
+export async function lockForWrite(db: DbClient, target: 'claims' | 'facilities', id: string): Promise<boolean> {
+  const [row] = await db.$queryRaw<{ found: boolean }[]>(Prisma.sql`SELECT claims_exchange_outbox_lock_row(${target}, ${id}::uuid) AS found`)
+  return row?.found === true
 }
 
 export type NewIntent = {

@@ -3,7 +3,7 @@ import { Prisma } from '../../../generated/prisma/client.ts'
 import { prisma } from '../../shared/database/prisma.ts'
 import type { DbClient } from '../../shared/database/database.types.ts'
 import { withReadSnapshot } from '../../shared/database/read-snapshot.ts'
-import { isLockUnavailable, lockRowForUpdate, lockRowForUpdateNowait } from '../../shared/database/row-lock.ts'
+import { isLockUnavailable, lockRowForUpdate } from '../../shared/database/row-lock.ts'
 import { concurrencyProbe } from '../../shared/testing/concurrency-probe.ts'
 import { recordAuditEvent } from '../audit/audit.service.ts'
 // D10 (Q2) — the CRG submission coding reader, by its exact owner name: one import and one call. The CRG facts remain
@@ -29,7 +29,6 @@ import {
 } from './outbox.owner-readers.ts'
 import { admitsEvent, reduceOutboxIntent } from './outbox.reducer.ts'
 import {
-  assumeWriterRole,
   findActorMembership,
   findExactEvent,
   findIntentById,
@@ -38,8 +37,9 @@ import {
   findIntentsOfSubmission,
   insertEvent,
   insertIntent,
+  lockForWrite,
+  outboxWriter,
   readSnapshotInstant,
-  resetRole,
   type EventRecord,
   type IntentRecord,
   type NewEvent,
@@ -71,7 +71,7 @@ import { canonicalId, validateEventBody, validateIntentBody } from './outbox.val
 //      version, SC1–SC9 including A9.2's candidate — any failure is 409 INTEGRITY before any write;
 //   B4 an existing key is answered by D4 (200 exact replay or 409 KEY_CONFLICT) — no gate below runs for it;
 //   B5 A6.8 RELEASE_ELIGIBLE; B6 not corrected (A6.9); B7 Dubai only: A9.4 EXTERNAL_SCHEMA as a gate;
-//   B8 the disposition matrix; SET LOCAL ROLE writer → insert intent + REGISTER_INTENT → RESET ROLE → one journal row.
+//   B8 the disposition matrix; insert intent + REGISTER_INTENT → one journal row, all on the writer login (Q21).
 // A busy Claim or facility is waited for outside the transaction and the decision starts again on a fresh snapshot,
 // within a bounded time budget with jitter. A serialization failure, deadlock or unique collision is retried (bounded,
 // 3). An unknown commit outcome is reconciled against the exact attempted event and never re-inserted. The database
@@ -297,9 +297,9 @@ type LockTargets = { claimId: string; facilityId: string }
 // B1, B2 — both locks without waiting, in the fixed order. A missing Claim is NOT_FOUND; a missing frozen facility is an
 // integrity refusal (the frozen bytes name it).
 async function lockClaimThenFacility(targets: LockTargets, tx: DbClient) {
-  if (!(await lockRowForUpdateNowait(tx, 'claims', targets.claimId))) refuse('NOT_FOUND')
+  if (!(await lockForWrite(tx, 'claims', targets.claimId))) refuse('NOT_FOUND')
   await concurrencyProbe('claimsOutbox.claim_locked')
-  if (!(await lockRowForUpdateNowait(tx, 'facilities', targets.facilityId))) refuse(INTEGRITY, 'B2_FACILITY')
+  if (!(await lockForWrite(tx, 'facilities', targets.facilityId))) refuse(INTEGRITY, 'B2_FACILITY')
   await concurrencyProbe('claimsOutbox.facility_locked')
 }
 
@@ -310,12 +310,11 @@ async function waitForLocks(targets: LockTargets) {
   await prisma.$transaction(async (tx) => lockRowForUpdate(tx, 'facilities', targets.facilityId), { maxWait: 10_000, timeout: 60_000 })
 }
 
-// B8 / D6 — the inserts under the writer role only (D7b), then the role is reset before the journal.
+// B8 / D6 — the inserts, on the writer login's transaction (D7b, Q21): only that login may insert, and only this write
+// path holds its credential.
 async function insertUnderWriterRole(tx: DbClient, intent: NewIntent | null, event: NewEvent) {
-  await assumeWriterRole(tx)
   if (intent) await insertIntent(intent, tx)
   await insertEvent(event, tx)
-  await resetRole(tx)
   await concurrencyProbe('claimsOutbox.inserted')
 }
 
@@ -359,7 +358,8 @@ async function runWrite<T>(kind: WriteKind, targets: LockTargets, work: (tx: DbC
   for (let attempt = 1; ; ) {
     const attempted: Attempt = { event: null }
     try {
-      const value = await prisma.$transaction(async (tx) => work(tx, attempted), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 })
+      // Q21 — the whole write transaction (locks, owner reads, inserts, journal) runs on the separate writer login.
+      const value = await outboxWriter().$transaction(async (tx) => work(tx, attempted), { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 60_000 })
       // After the commit: a connection lost here leaves the client without an answer although the event is recorded.
       await concurrencyProbe('claimsOutbox.committed')
       return { ok: true, value }
