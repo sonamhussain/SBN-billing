@@ -1,1 +1,1 @@
-test:a9:dubai-claim-mapping
+test:a9:outbox-intent

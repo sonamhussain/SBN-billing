@@ -649,9 +649,10 @@ async function main() {
     // pricing tables, the two A6.4 draft tables, the A6.5 review decision table, the A6.7/A6.8 freeze tables
     // and the A6.9 correction link table are owned and verified by their own blocks below, so they are set
     // aside here. So are the two A9.1 claims-exchange profile tables, which are configuration, not claim records.
+    // So are the two A9.5 claims-exchange outbox tables, owned and verified by their own block below.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table)),
       ),
     ].sort()
     check(
@@ -1925,6 +1926,108 @@ async function main() {
       profileTables.join(', '),
     )
 
+
+    // A9.5 — two append-only claims-exchange outbox tables: one immutable intent per (organization, submission, route,
+    // environment) and its numbered internal events. CHECKs hold the contract, the registered route pairs, the A6
+    // contract pair, the digest shapes, the profile pair, the release sequence, the absent mapping columns, the system
+    // hold reasons and the exact event shapes; UNIQUE indexes hold the key, one event per sequence, one successor per
+    // predecessor and one REGISTER_INTENT per intent; insert guards hold database time, the locked source, digests, seal,
+    // frozen header, scope SC1-SC9, the current release, the uncorrected submission, the acting membership and its
+    // permission and the transition table; a deferred constraint trigger refuses an intent committed without its
+    // REGISTER_INTENT; a write-boundary trigger sorts first on both tables; both are append-only and cannot be
+    // truncated; every key is ON DELETE RESTRICT.
+    for (const trigger of [
+      'claims_exchange_outbox_intents_0_write_boundary_trg',
+      'claims_exchange_outbox_intents_insert_guard_trg',
+      'claims_exchange_outbox_intents_registered_trg',
+      'claims_exchange_outbox_intents_append_only_trg',
+      'claims_exchange_outbox_intents_no_truncate_trg',
+      'claims_exchange_outbox_events_0_write_boundary_trg',
+      'claims_exchange_outbox_events_insert_guard_trg',
+      'claims_exchange_outbox_events_append_only_trg',
+      'claims_exchange_outbox_events_no_truncate_trg',
+    ]) {
+      check(`${trigger} is present after a clean replay`, replay.triggers.some((line) => line.endsWith(`:${trigger}`)))
+    }
+    for (const name of [
+      'claims_exchange_outbox_intents_pkey',
+      'claims_exchange_outbox_intents_contract_chk',
+      'claims_exchange_outbox_intents_route_chk',
+      'claims_exchange_outbox_intents_contract_pair_chk',
+      'claims_exchange_outbox_intents_digest_chk',
+      'claims_exchange_outbox_intents_profile_chk',
+      'claims_exchange_outbox_intents_release_chk',
+      'claims_exchange_outbox_intents_mapping_chk',
+      'claims_exchange_outbox_intents_hold_chk',
+      'claims_exchange_outbox_intents_organization_id_fkey',
+      'claims_exchange_outbox_intents_facility_id_fkey',
+      'claims_exchange_outbox_intents_facility_regulatory_profil_fkey',
+      'claims_exchange_outbox_intents_claim_id_fkey',
+      'claims_exchange_outbox_intents_submission_id_fkey',
+      'claims_exchange_outbox_intents_profile_version_id_fkey',
+      'claims_exchange_outbox_intents_release_event_id_fkey',
+      'claims_exchange_outbox_intents_recorded_by_user_id_fkey',
+      'claims_exchange_outbox_intents_recorded_by_membership_id_fkey',
+      'claims_exchange_outbox_events_pkey',
+      'claims_exchange_outbox_events_contract_chk',
+      'claims_exchange_outbox_events_sequence_chk',
+      'claims_exchange_outbox_events_shape_chk',
+      'claims_exchange_outbox_events_prior_chk',
+      'claims_exchange_outbox_events_intent_scope_fkey',
+      'claims_exchange_outbox_events_prior_event_id_fkey',
+      'claims_exchange_outbox_events_actor_user_id_fkey',
+      'claims_exchange_outbox_events_actor_membership_id_fkey',
+    ]) {
+      const line = replay.constraints.find((candidate) => candidate.includes(`:${name}:`)) ?? ''
+      check(`${name} is present after a clean replay`, line !== '' && (!name.endsWith('_fkey') || line.includes('ON DELETE RESTRICT')), line.slice(0, 160))
+    }
+    const outboxContracts = replay.constraints.filter((line) => /claims_exchange_outbox_(intents|events)_contract_chk/.test(line))
+    const outboxRoutes = replay.constraints.find((line) => line.includes('claims_exchange_outbox_intents_route_chk')) ?? ''
+    const outboxHold = replay.constraints.find((line) => line.includes('claims_exchange_outbox_intents_hold_chk')) ?? ''
+    const outboxShape = replay.constraints.find((line) => line.includes('claims_exchange_outbox_events_shape_chk')) ?? ''
+    check(
+      'the A9.5 CHECKs pin A9-OUTBOX-INTENT-1, the two registered routes and their environments, the system and human hold reasons and the four internal events, with no send, transmit, dispatch, deliver, retry or acknowledge code, after a clean replay',
+      outboxContracts.length === 2 && outboxContracts.every((line) => line.includes("'A9-OUTBOX-INTENT-1'")) &&
+        ['DUBAI_DHPO_ECLAIMLINK', 'SANDBOX', 'PRODUCTION', 'CONTROLLED_SYNTHETIC', 'SYNTHETIC'].every((code) => outboxRoutes.includes(`'${code}'`)) &&
+        ['EXTERNAL_CONFORMANCE_PENDING', 'RIGHTS_NOT_ESTABLISHED', 'PROFILE_UNUSABLE'].every((code) => outboxHold.includes(`'${code}'`)) &&
+        ['REGISTER_INTENT', 'PLACE_INTERNAL_HOLD', 'CLEAR_INTERNAL_HOLD', 'CANCEL_INTENT', 'RELEASE_CHANGED', 'CORRECTION_REVIEW', 'SECURITY_REVIEW', 'REQUEST_WITHDRAWN', 'SUPERSEDED_BY_CORRECTION', 'GOVERNANCE_DIRECTION'].every((code) => outboxShape.includes(`'${code}'`)) &&
+        !/'(SEND\w*|TRANSMIT\w*|DISPATCH\w*|DELIVER\w*|RETRY\w*|ACKNOWLEDGE\w*|SUBMIT\w*)'/.test(`${outboxRoutes} ${outboxHold} ${outboxShape}`),
+      `${outboxRoutes.slice(0, 120)} | ${outboxShape.slice(0, 160)}`,
+    )
+    check(
+      'one intent per key, the composite intent scope, one event per (intent, sequence), one successor per predecessor and one REGISTER_INTENT per intent are unique after a clean replay',
+      replay.indexes.some((line) => line.startsWith('claims_exchange_outbox_intents_key:') && /UNIQUE/i.test(line) && /\(organization_id, submission_id, route_type, environment\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_outbox_intents_id_organization_key:') && /UNIQUE/i.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_outbox_events_intent_id_sequence_key:') && /UNIQUE/i.test(line) && /\(intent_id, sequence\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_outbox_events_prior_event_id_key:') && /UNIQUE/i.test(line) && /prior_event_id IS NOT NULL/i.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_outbox_events_one_register_key:') && /UNIQUE/i.test(line) && /REGISTER_INTENT/.test(line)),
+    )
+    const outboxExpected: Record<string, string[]> = {
+      claims_exchange_outbox_intents: [
+        'id', 'organization_id', 'facility_id', 'facility_regulatory_profile_id', 'claim_id', 'submission_id', 'intent_kind', 'route_type', 'environment', 'profile_version_id',
+        'profile_fingerprint_sha256', 'submission_contract', 'payload_schema', 'payload_sha256', 'manifest_sha256', 'package_seal_sha256', 'release_event_id', 'release_last_sequence',
+        'correction_lineage_digest', 'mapping_package_id', 'mapping_digest', 'hold_reason_code', 'recorded_by_user_id', 'recorded_by_membership_id', 'contract_version', 'recorded_at',
+      ],
+      claims_exchange_outbox_events: [
+        'id', 'intent_id', 'organization_id', 'sequence', 'event_code', 'reason_code', 'prior_event_id', 'actor_user_id', 'actor_membership_id', 'contract_version', 'recorded_at',
+      ],
+    }
+    for (const [table, expected] of Object.entries(outboxExpected)) {
+      const actual = replay.columns.filter((line) => line.startsWith(`${table}.`)).map((line) => line.slice(table.length + 1).split(':')[0])
+      check(
+        `${table} carries exactly its ${expected.length} A9.5 columns, with no status, current, payload-byte, endpoint, credential or delivery column, after a clean replay`,
+        actual.length === expected.length && actual.every((column) => expected.includes(column)),
+        actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
+      )
+    }
+    // The tables the A9.5 migration itself creates, read from its committed file, and each must exist after the replay.
+    const a95Created = [...readFileSync(new URL('../../prisma/migrations/20261213090000_a9_5_claims_exchange_outbox/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
+    const outboxTables = a95Created.filter((table) => replayedTables.has(table))
+    check(
+      'the A9.5 tables are exactly claims_exchange_outbox_events and claims_exchange_outbox_intents after a clean replay',
+      JSON.stringify(a95Created) === JSON.stringify(['claims_exchange_outbox_events', 'claims_exchange_outbox_intents']) && JSON.stringify(outboxTables) === JSON.stringify(a95Created),
+      outboxTables.join(', '),
+    )
     // CRG-01 FINAL Checkpoint A — five append-only CRG-owned tables beside the reused A3 reference-dataset model:
     // the code-system identity of a dataset, numbered rights decisions, one complete import per edition, its immutable
     // membership and retirement classifications. CHECKs hold the contract and every controlled value; insert guards
