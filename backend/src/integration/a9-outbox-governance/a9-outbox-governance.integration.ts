@@ -1961,13 +1961,15 @@ async function main() {
     ...nonObject.map((r, i) => ['non-object', i, r] as const),
     ['read with query', 0, readWithBody] as const,
   ]
-    .filter(([, , r]) => !refusedAs(r, 400, 'VALIDATION_ERROR'))
+    // A body that is not a JSON object or array never reaches the route: the shared JSON parser (strict) answers
+    // 400 INVALID_JSON first. Every other body is the route's own 400 VALIDATION_ERROR.
+    .filter(([kind, , r]) => !(refusedAs(r, 400, 'VALIDATION_ERROR') || (kind === 'non-object' && refusedAs(r, 400, 'INVALID_JSON'))))
     .map(([kind, i, r]) => `${kind} #${i + 1} ${r.status} ${errorCode(r.body) ?? ''}`.trim())
   check(
     'T097',
     'Extra request keys, statuses, timestamps, actor, or secret fail 400',
     notRefused97.length === 0 && same(after97, before97),
-    `${extraRegister.length} registration bodies and ${extraEvent.length} event bodies carrying an actor, status, timestamp, sequence, disposition or secret, ${nonObject.length} non-object bodies and a read with a query string: ${notRefused97.length === 0 ? 'all 400 VALIDATION_ERROR' : `NOT 400 VALIDATION_ERROR: ${notRefused97.join('; ')}`}; counts before ${JSON.stringify(before97)}, after ${JSON.stringify(after97)}`,
+    `${extraRegister.length} registration bodies and ${extraEvent.length} event bodies carrying an actor, status, timestamp, sequence, disposition or secret, ${nonObject.length} non-object bodies and a read with a query string: ${notRefused97.length === 0 ? `all 400 VALIDATION_ERROR (the non-object bodies: ${nonObject.map((r) => errorCode(r.body)).join(', ')})` : `NOT 400 VALIDATION_ERROR: ${notRefused97.join('; ')}`}; counts before ${JSON.stringify(before97)}, after ${JSON.stringify(after97)}`,
   )
   const answers200 = () => outboxBodies.filter((b) => b.status < 300).flatMap((b) => (Array.isArray(b.body?.items) ? b.body.items : [b.body]))
   const bodyText = () => JSON.stringify(outboxBodies)
@@ -2028,7 +2030,9 @@ async function main() {
   const refusals = outboxBodies.filter((b) => b.status >= 400)
   const logFound = [...personalValues, ...issuedReferences].filter((v) => serverLogText().includes(v) || state.printed.join('\n').includes(v))
   const rawRefusals = refusals.filter((b) => rawError(b.body)).map((b) => `${b.method} ${b.status} ${errorCode(b.body) ?? 'no code'}`)
-  const notFoundWithId = refusals.filter((b) => b.status === 404 && /[0-9a-f]{8}-[0-9a-f]{4}-/.test(JSON.stringify(b.body?.error ?? {}))).length
+  // Every API error carries the shared per-request requestId (a fresh UUID, never a resource id); it is set aside.
+  const withoutRequestId = (error: unknown) => JSON.stringify(error ?? {}, (k, v) => (k === 'requestId' ? undefined : v))
+  const notFoundWithId = refusals.filter((b) => b.status === 404 && /[0-9a-f]{8}-[0-9a-f]{4}-/.test(withoutRequestId(b.body?.error))).length
   check(
     'T100',
     'Errors and logs reveal no SQL, member data, or cross-tenant identifiers',
