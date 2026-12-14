@@ -1416,8 +1416,11 @@ async function main() {
 
   // ---------------------------------------------------------------- 06: Dubai and rights (T051–T060)
   section('06 Dubai and rights: A9.4 consumed only through its accepted export as a gate, no approved external schema so Dubai is always HELD, synthetic verdicts never upgraded, legacy coding and missing rights held, mapping fields empty, edition binding, credentials, no external call, PRODUCTION send-disabled')
-  const dubaiOf = async (c: { submissionId: string }, mode: string, environment: string) =>
-    (await withReadSnapshot(undefined, (tx) => prepareDubaiMappingOf({ submissionId: c.submissionId, messageFamily: 'CLAIM_SUBMISSION', mode, routeType: DUBAI_ROUTE, environment } as any, tx))) as any
+  // A9.4 answers { ok, value: { result, outputBytes } }; the checks read its result.
+  const dubaiOf = async (c: { submissionId: string }, mode: string, environment: string) => {
+    const outcome = (await withReadSnapshot(undefined, (tx) => prepareDubaiMappingOf({ submissionId: c.submissionId, messageFamily: 'CLAIM_SUBMISSION', mode, routeType: DUBAI_ROUTE, environment } as any, tx))) as any
+    return outcome?.ok === true ? { ok: true, value: outcome.value.result } : outcome
+  }
   const a94Owners = ownerFilesUnchanged(['backend/src/modules/dubai-claim-mapping'])
   check(
     'T051',
@@ -1467,6 +1470,8 @@ async function main() {
     mappingFilled[0].n === 0 && /claims_exchange_outbox_intents_mapping_chk/.test(directMapping) && [C1S, C1D, C1P].every((v) => !Object.keys(v).some((k) => /mapping|schema|output/i.test(k))),
     `the two reserved mapping columns are empty on every intent (${mappingFilled[0].n} filled); a direct registration filling them is refused by the mapping CHECK (${directMapping.slice(0, 70)}); no answer carries a mapping, schema or output field`,
   )
+  // The CRG answer carries its own evaluation time; everything else must read identically.
+  const withoutEvaluatedAt = (r: any) => (r?.ok ? { ...r, value: { ...r.value, evaluatedAt: undefined } } : r)
   const wCodingBefore = await codingOf(W)
   const wRead = await readHttp(W_SYN.body?.intentId ?? MISSING)
   const wCodingAfter = await codingOf(W)
@@ -1474,9 +1479,9 @@ async function main() {
   check(
     'T057',
     'Service-date code edition binding stays bound to freeze',
-    wCodingBefore?.ok === true && wCodingBefore.value.verificationStatus === VERIFIED_STATUS && same(wCodingBefore, wCodingAfter) && wRead.status === 200 && wRead.body.payloadSha256 === wFrozen.submission.payloadSha256 &&
+    wCodingBefore?.ok === true && wCodingBefore.value.verificationStatus === VERIFIED_STATUS && same(withoutEvaluatedAt(wCodingBefore), withoutEvaluatedAt(wCodingAfter)) && wRead.status === 200 && wRead.body.payloadSha256 === wFrozen.submission.payloadSha256 &&
       wRead.body.submissionId === W.submissionId && !intentColumns.some((c) => /edition|dataset|coding/.test(c)),
-    `W's CRG answer (${wCodingBefore?.ok ? wCodingBefore.value.verificationStatus : '?'}) is identical before and after its intent was registered and read; the intent binds W's exact freeze digest and copies no edition, dataset or coding fact`,
+    `W's CRG answer (${wCodingBefore?.ok ? wCodingBefore.value.verificationStatus : '?'}) is identical before and after its intent was registered and read (its evaluation time aside${wCodingBefore?.ok && wCodingAfter?.ok && !same(withoutEvaluatedAt(wCodingBefore), withoutEvaluatedAt(wCodingAfter)) ? ' — IT DIFFERS' : ''}); read ${wRead.status}; the intent binds W's exact freeze digest and copies no edition, dataset or coding fact`,
   )
   const outboxText = JSON.stringify(outboxBodies) + JSON.stringify(await prisma.$queryRawUnsafe<any[]>(`SELECT * FROM ${INTENTS}`)) + JSON.stringify(await prisma.$queryRawUnsafe<any[]>(`SELECT after_state FROM audit_events WHERE action_code = $1`, AUDIT_ACTION))
   const leakedReferences = issuedReferences.filter((r) => outboxText.includes(r))
@@ -1949,11 +1954,20 @@ async function main() {
   const extraEvent = await Promise.all([{ sequence: 9 }, { actorUserId: OR.id }, { recordedAt: new Date().toISOString() }, { holdKind: 'HUMAN' }].map((extra) => eventHttp(C1S.intentId, { ...place(C1S), ...extra })))
   const nonObject = await Promise.all([registerHttp(CK, []), registerHttp(CK, 'SYNTHETIC'), eventHttp(C1S.intentId, [])])
   const readWithBody = await api('GET', `${intentPath(C1S.intentId)}?routeType=X`, undefined, OR.who)
+  const after97 = await counts()
+  const notRefused97 = [
+    ...extraRegister.map((r, i) => ['register', i, r] as const),
+    ...extraEvent.map((r, i) => ['event', i, r] as const),
+    ...nonObject.map((r, i) => ['non-object', i, r] as const),
+    ['read with query', 0, readWithBody] as const,
+  ]
+    .filter(([, , r]) => !refusedAs(r, 400, 'VALIDATION_ERROR'))
+    .map(([kind, i, r]) => `${kind} #${i + 1} ${r.status} ${errorCode(r.body) ?? ''}`.trim())
   check(
     'T097',
     'Extra request keys, statuses, timestamps, actor, or secret fail 400',
-    [...extraRegister, ...extraEvent, ...nonObject].every((r) => refusedAs(r, 400, 'VALIDATION_ERROR')) && refusedAs(readWithBody, 400, 'VALIDATION_ERROR') && same(await counts(), before97),
-    `${extraRegister.length} registration bodies and ${extraEvent.length} event bodies carrying an actor, status, timestamp, sequence, disposition or secret, ${nonObject.length} non-object bodies and a read with a query string: all 400 VALIDATION_ERROR; nothing written`,
+    notRefused97.length === 0 && same(after97, before97),
+    `${extraRegister.length} registration bodies and ${extraEvent.length} event bodies carrying an actor, status, timestamp, sequence, disposition or secret, ${nonObject.length} non-object bodies and a read with a query string: ${notRefused97.length === 0 ? 'all 400 VALIDATION_ERROR' : `NOT 400 VALIDATION_ERROR: ${notRefused97.join('; ')}`}; counts before ${JSON.stringify(before97)}, after ${JSON.stringify(after97)}`,
   )
   const answers200 = () => outboxBodies.filter((b) => b.status < 300).flatMap((b) => (Array.isArray(b.body?.items) ? b.body.items : [b.body]))
   const bodyText = () => JSON.stringify(outboxBodies)
@@ -1997,7 +2011,7 @@ async function main() {
   check(
     'T099',
     'Journal contains IDs/codes only; no PHI/claims bytes or secret references',
-    journalRows.length > 20 && journalRows.every((j) => j.entity_type === 'CLAIMS_EXCHANGE_OUTBOX_EVENT' && j.before_state === null && same(Object.keys(j.after_state), PACKET.journalKeys) && Object.values(j.after_state).every(journalValueOk)) &&
+    journalRows.length > 20 && journalRows.every((j) => j.entity_type === 'CLAIMS_EXCHANGE_OUTBOX_EVENT' && j.before_state === null && sameSet(Object.keys(j.after_state), PACKET.journalKeys) && Object.values(j.after_state).every(journalValueOk)) &&
       personalValues.every((v) => !journalText.includes(v)) && issuedReferences.every((r) => !journalText.includes(r)) && !journalText.includes(payloadSample),
     `${journalRows.length} journal rows of this run: each CLAIMS_EXCHANGE_OUTBOX_EVENT with exactly the ${PACKET.journalKeys.length} metadata keys, every value an id, digest, code, number or boolean; no patient, member, code, payload or reference value`,
   )
@@ -2013,13 +2027,15 @@ async function main() {
   }
   const refusals = outboxBodies.filter((b) => b.status >= 400)
   const logFound = [...personalValues, ...issuedReferences].filter((v) => serverLogText().includes(v) || state.printed.join('\n').includes(v))
+  const rawRefusals = refusals.filter((b) => rawError(b.body)).map((b) => `${b.method} ${b.status} ${errorCode(b.body) ?? 'no code'}`)
+  const notFoundWithId = refusals.filter((b) => b.status === 404 && /[0-9a-f]{8}-[0-9a-f]{4}-/.test(JSON.stringify(b.body?.error ?? {}))).length
   check(
     'T100',
     'Errors and logs reveal no SQL, member data, or cross-tenant identifiers',
-    serverLogPath !== null && refusals.length > 30 && refusals.every((b) => !rawError(b.body)) && logFound.length === 0 && refusals.filter((b) => b.status === 404).every((b) => !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(JSON.stringify(b.body?.error ?? {}))),
+    serverLogPath !== null && refusals.length > 30 && rawRefusals.length === 0 && logFound.length === 0 && notFoundWithId === 0,
     serverLogPath === null
       ? `the server log of this run was not found (SBN_IT_SERVER_LOG, the CI runner server.log, or a backend/server.log written during this run${staleLocalLog ? '; an older backend/server.log was ignored' : ''}), so its absence of member values is unproven`
-      : `${refusals.length} refusals carry a contract code and a fixed message only: no SQL, constraint, trigger, role or table name, no stack and no identifier; no member, patient or reference value appears in this output or the server log${logFound.length ? ` — FOUND ${logFound.join(', ')}` : ''}`,
+      : `${refusals.length} refusals carry a contract code and a fixed message only: no SQL, constraint, trigger, role or table name, no stack and no identifier; no member, patient or reference value appears in this output or the server log${logFound.length ? ` — FOUND ${logFound.length} value(s)` : ''}${rawRefusals.length ? ` — RAW ERROR TEXT in ${rawRefusals.length}: ${rawRefusals.slice(0, 8).join('; ')}` : ''}${notFoundWithId ? ` — ${notFoundWithId} 404 answer(s) carry an identifier` : ''}`,
   )
 
   // ---------------------------------------------------------------- 11: reads (T101–T110)
@@ -2142,11 +2158,13 @@ async function main() {
     `no frontend path changed (${frontendChanged.length}); the module uses no browser storage, window, document or network client`)
   const preservation = await preservedState()
   const newRowTables = preservation.grown.filter((t) => !allowedGrowth(t))
+  const [{ n: journalNow110 }] = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM audit_events WHERE action_code = $1 AND occurred_at >= $2`, AUDIT_ACTION, runStartedAt)
+  const [{ n: eventsNow110 }] = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${EVENTS} WHERE recorded_at >= $1`, runStartedAt)
   check(
     'T110',
     'No surprise persisted rows outside approved A9.5 tables/journal',
-    newRowTables.length === 0 && sameSet(changedIn83, ['audit_events', EVENTS, INTENTS]) && journalRows.length === (await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${EVENTS} WHERE recorded_at >= $1`, runStartedAt))[0].n,
-    `new rows this run appear only in the tables its own owner-route fixtures write and in the two A9.5 tables${newRowTables.length ? ` — UNEXPECTED: ${newRowTables.join(', ')}` : ''}; an outbox-only window changed nothing but the two A9.5 tables and audit_events (${changedIn83.join(', ')}); one journal row per outbox event (${journalRows.length})`,
+    newRowTables.length === 0 && sameSet(changedIn83, ['audit_events', EVENTS, INTENTS]) && journalNow110 === eventsNow110,
+    `new rows this run appear only in the tables its own owner-route fixtures write and in the two A9.5 tables${newRowTables.length ? ` — UNEXPECTED: ${newRowTables.join(', ')}` : ''}; an outbox-only window changed nothing but the two A9.5 tables and audit_events (${changedIn83.join(', ')}); one journal row per outbox event (${journalNow110} journal rows, ${eventsNow110} events this run)`,
   )
 
   // ---------------------------------------------------------------- 12: preservation (T111–T120)

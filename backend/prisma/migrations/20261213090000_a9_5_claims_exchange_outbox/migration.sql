@@ -191,7 +191,8 @@ CREATE UNIQUE INDEX "claims_exchange_outbox_events_prior_event_id_key" ON "claim
 CREATE UNIQUE INDEX "claims_exchange_outbox_events_one_register_key" ON "claims_exchange_outbox_events"("intent_id") WHERE "event_code" = 'REGISTER_INTENT';
 
 -- D2/D5/§6 — the intent's fixed contract and kind, the registered route pair, the exact contract pair, lowercase
--- digests, the bound profile pair, the release sequence, the NULL mapping columns (C5) and the hold reason rule.
+-- digests, the bound profile pair, the release sequence, the NULL mapping columns (C5) and the hold reason rule. A CHECK
+-- passes when its expression is NULL, so every comparison on a nullable column is guarded by an explicit IS NOT NULL.
 ALTER TABLE "claims_exchange_outbox_intents"
   ADD CONSTRAINT "claims_exchange_outbox_intents_contract_chk" CHECK ("contract_version" = 'A9-OUTBOX-INTENT-1' AND "intent_kind" = 'CLAIM_SUBMISSION');
 
@@ -216,7 +217,7 @@ ALTER TABLE "claims_exchange_outbox_intents"
 ALTER TABLE "claims_exchange_outbox_intents"
   ADD CONSTRAINT "claims_exchange_outbox_intents_profile_chk" CHECK (
     ("profile_version_id" IS NULL AND "profile_fingerprint_sha256" IS NULL)
-    OR ("profile_version_id" IS NOT NULL AND "profile_fingerprint_sha256" ~ '^[0-9a-f]{64}$')
+    OR ("profile_version_id" IS NOT NULL AND "profile_fingerprint_sha256" IS NOT NULL AND "profile_fingerprint_sha256" ~ '^[0-9a-f]{64}$')
   );
 
 ALTER TABLE "claims_exchange_outbox_intents"
@@ -228,7 +229,7 @@ ALTER TABLE "claims_exchange_outbox_intents"
 ALTER TABLE "claims_exchange_outbox_intents"
   ADD CONSTRAINT "claims_exchange_outbox_intents_hold_chk" CHECK (
     ("hold_reason_code" IS NULL AND "route_type" = 'CONTROLLED_SYNTHETIC' AND "profile_version_id" IS NOT NULL)
-    OR ("hold_reason_code" IN ('EXTERNAL_CONFORMANCE_PENDING', 'RIGHTS_NOT_ESTABLISHED', 'PROFILE_UNUSABLE'))
+    OR ("hold_reason_code" IS NOT NULL AND "hold_reason_code" IN ('EXTERNAL_CONFORMANCE_PENDING', 'RIGHTS_NOT_ESTABLISHED', 'PROFILE_UNUSABLE'))
   );
 
 -- D2/D6 — the event's fixed contract, a positive sequence and the exact shape of each event: REGISTER first with no
@@ -244,9 +245,9 @@ ALTER TABLE "claims_exchange_outbox_events"
   ADD CONSTRAINT "claims_exchange_outbox_events_shape_chk" CHECK (
     ("event_code" = 'REGISTER_INTENT' AND "prior_event_id" IS NULL AND "sequence" = 1
       AND ("reason_code" IS NULL OR "reason_code" IN ('EXTERNAL_CONFORMANCE_PENDING', 'RIGHTS_NOT_ESTABLISHED', 'PROFILE_UNUSABLE')))
-    OR ("event_code" = 'PLACE_INTERNAL_HOLD' AND "prior_event_id" IS NOT NULL AND "reason_code" IN ('RELEASE_CHANGED', 'CORRECTION_REVIEW', 'SECURITY_REVIEW'))
+    OR ("event_code" = 'PLACE_INTERNAL_HOLD' AND "prior_event_id" IS NOT NULL AND "reason_code" IS NOT NULL AND "reason_code" IN ('RELEASE_CHANGED', 'CORRECTION_REVIEW', 'SECURITY_REVIEW'))
     OR ("event_code" = 'CLEAR_INTERNAL_HOLD' AND "prior_event_id" IS NOT NULL AND "reason_code" IS NULL)
-    OR ("event_code" = 'CANCEL_INTENT' AND "prior_event_id" IS NOT NULL AND "reason_code" IN ('REQUEST_WITHDRAWN', 'SUPERSEDED_BY_CORRECTION', 'GOVERNANCE_DIRECTION'))
+    OR ("event_code" = 'CANCEL_INTENT' AND "prior_event_id" IS NOT NULL AND "reason_code" IS NOT NULL AND "reason_code" IN ('REQUEST_WITHDRAWN', 'SUPERSEDED_BY_CORRECTION', 'GOVERNANCE_DIRECTION'))
   );
 
 ALTER TABLE "claims_exchange_outbox_events"
