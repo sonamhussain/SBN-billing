@@ -322,6 +322,7 @@ GRANT SELECT ON
   "claims", "claim_freezes", "claim_freeze_evidence_manifests", "claim_freeze_lifecycle_events", "claim_correction_links",
   "encounters", "patients", "pre_claim_readiness_assessments", "validation_runs", "validation_findings",
   "facilities", "facility_regulatory_profiles", "external_identifiers", "organization_memberships", "user",
+  "membership_roles", "role_permissions", "permissions",
   "claims_exchange_profile_versions", "claims_exchange_profile_events",
   "crg_code_system_datasets", "crg_code_system_rights", "crg_release_code_memberships", "crg_release_imports",
   "crg_validation_code_receipts", "crg_validation_receipt_manifests", "crg_validation_scopes",
