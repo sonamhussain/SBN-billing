@@ -517,7 +517,7 @@ async function main() {
   // FS: Dubai SANDBOX and PRODUCTION reviewed, and a CONTROLLED_SYNTHETIC configuration (the main facility). FN: no
   // configuration. FSU: a synthetic configuration suspended. FQ: a synthetic configuration suspended during a write
   // (T049). FK3: a synthetic configuration suspended after a STAGED registration (T098, K3). FR: a synthetic configuration
-  // superseded later (T046). FAZ: Abu Dhabi DOH with a synthetic configuration.
+  // suspended and superseded later (T046). FAZ: Abu Dhabi DOH with a synthetic configuration.
   // FV2: the SYNTHETIC CRG authority (A6-SUBMISSION-2 freezes) with a synthetic configuration.
   const FS = await makeFacility('main', [DUBAI])
   const FN = await makeFacility('no-configuration', [DUBAI])
@@ -1358,6 +1358,8 @@ async function main() {
     `CSQL's encounter moved to FN after the freeze (planted, rolled back): ${refusalOf(plantedMoved)} — FN's candidate is never used for FS's freeze; a direct registration naming FN as the facility is refused (${directOtherFacility.slice(0, 80)})`,
   )
   const CR_SYN = await registerHttp(CR)
+  // A9.1 admits a successor only once the scope's latest version is terminal: VR1 is suspended first, then superseded.
+  must('FR suspend', await suspend(FR, VR1.versionId, { priorEventId: lastEventOf(VR1), reasonCode: 'CREDENTIAL_CUSTODY_CHANGED' }))
   const VR2 = await approvedOn(FR, syntheticConfig({ supersedesVersionId: VR1.versionId }))
   const CR2_SYN = await registerHttp(CR2)
   const crReadAfter = await readHttp(CR_SYN.body?.intentId ?? MISSING)
@@ -1369,7 +1371,7 @@ async function main() {
     CR_SYN.status === 201 && CR_SYN.body.profileVersionId === VR1.versionId && CR2_SYN.status === 201 && CR2_SYN.body.profileVersionId === VR2.versionId && frNow.ok && frNow.value.profileVersionId === VR2.versionId &&
       crReadAfter.status === 200 && crReadAfter.body.profileVersionId === VR1.versionId && crReadAfter.body.profileFingerprintSha256 === CR_SYN.body.profileFingerprintSha256 &&
       CR_SYN.body.profileFingerprintSha256 !== CR2_SYN.body.profileFingerprintSha256 && refusedAs(crReplay, 409, 'CLAIMS_EXCHANGE_OUTBOX_KEY_CONFLICT'),
-    `CR registered under VR1; FR's configuration was then superseded by VR2 and CR2 registered under VR2; CR's intent still reads VR1 with its own fingerprint (never re-pointed to the newest version), and the same CR request now answers ${crReplay.status} ${errorCode(crReplay.body)} instead of a replay`,
+    `CR registered under VR1; FR's configuration was then suspended and superseded by VR2, and CR2 registered under VR2; CR's intent still reads VR1 with its own fingerprint (never re-pointed to the newest version), and the same CR request now answers ${crReplay.status} ${errorCode(crReplay.body)} instead of a replay`,
   )
   const CN_SYN = await registerHttp(CN)
   const CSU_SYN = await registerHttp(CSU)
