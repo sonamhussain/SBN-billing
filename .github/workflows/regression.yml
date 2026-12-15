@@ -22,6 +22,9 @@ on:
 
 permissions:
   contents: read
+  # Read-only: a harness that proves its own pull request (A9.5 T130) reads it through the API with this run's token,
+  # because anonymous API calls from shared runner addresses hit GitHub's rate limit (run 49306958377, HTTP 403).
+  pull-requests: read
 
 concurrency:
   group: regression-${{ github.event.pull_request.number || github.ref }}
@@ -159,6 +162,10 @@ jobs:
       - name: Regression (memoized nested)
         id: run
         working-directory: sbn-billing/backend
+        env:
+          # This run's own token (contents and pull requests, read only; it expires with the job). A harness may send it
+          # to api.github.com only, to read pull requests; it is never printed or written to a log.
+          SBN_GITHUB_TOKEN: ${{ github.token }}
         run: |
           REAL_NPM="$(command -v npm)"
           export SBN_MEMO_NODE="$(command -v node)"
