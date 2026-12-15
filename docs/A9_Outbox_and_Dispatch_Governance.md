@@ -126,12 +126,29 @@ merged before this one; this branch does not edit the workflow.
   (`SBN_GITHUB_TOKEN`; contents and pull requests, read only) to the regression step. In run `49306958377`, the
   anonymous pull-request lookup of T130 was answered HTTP 403 (rate limit) on one runner. With the token, T130 reads
   the pull request as an authenticated, read-only client. The token is sent only to `api.github.com` and is never
-  printed. The exact SHA of that commit is recorded with the tooling pull request.
-- **Order:** the tooling pull request is reviewed and accepted by the architecture owner and merged into `main` first.
-  This branch is then rebased onto that `main` without any merge commit (T001 and T130 require a branch with no
-  merge commit, based on current `main`), and its pull request is opened. The rebased SHAs replace
-  `cfc7ef2 … 77a9380`; those earlier SHAs, and the runs made at them, stay recorded here and in the evidence as
-  history.
+  printed. That commit is `29c10637fc9add340a360c159450cbc68c3e1438`; the first official-evidence run with it was the
+  pre-PR run `49557014198` (both runs 129/130, only T130 pending; E1–E8 PASS).
+- **Pull request #118**, approved for merge by the architecture owner at exact HEAD
+  `29c10637fc9add340a360c159450cbc68c3e1438` (tree `6f673a354956e35d7f3c213a064090e317dce7e7`), was merged into `main`
+  as `6dacc941c673226dad27e59812b9b96ebede42fc` (parents `762683a` and `29c1063`; its tree equals the approved HEAD's
+  tree; it changes only `.github/workflows/regression.yml`, +15 lines).
+- **Order:** the tooling pull request was reviewed, accepted and merged into `main` first. This branch was then rebased
+  onto that `main` (`6dacc94`) without any merge commit (T001 and T130 require a branch with no merge commit, based on
+  current `main`), and its pull request is opened. The rebase changed no content: each of the seven commits is
+  identical to its predecessor. The earlier SHAs, based on `762683a`, stay recorded here and in the evidence as
+  history:
+
+  | Before the rebase | After the rebase | Content |
+  |---|---|---|
+  | `cfc7ef2` | `8dd02c7` | module, migration 70, harness T001–T130, register |
+  | `2a6afbb` | `10663e2` | Q21 separate writer login, Q22 provisioning (packet v4) |
+  | `71295f7` | `be1bcdf` | writer reads the A1 permission tables used by the A9.2 reviewer check |
+  | `6b229a1` | `8c15a86` | harness: suspend VR1 before its successor |
+  | `8b9dd22` | `8d01581` | NULL-safe CHECKs; harness fixes T052, T057, T099, T110 |
+  | `77a9380` | `2df989e` | harness: `INVALID_JSON` (T097), `requestId` set aside (T100) |
+  | `097034e` | `2cec88d` | per-level nested categorization (T124/T125), FINAL ARCH APPROVAL v4 recorded, CI token for T130 |
+
+  The pre-PR runs (among them `49306958377` at `77a9380` and `49557014198` at `097034e`) were made at the earlier SHAs.
 
 ## Contract register (`A9-OUTBOX-INTENT-1`)
 
