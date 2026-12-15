@@ -46,6 +46,7 @@ model Organization {
   exceptionEscalationEvents      ExceptionEscalationEvent[]
   exceptionClosureEvents         ExceptionClosureEvent[]
   claimsExchangeProfileVersions  ClaimsExchangeProfileVersion[]
+  claimsExchangeOutboxIntents    ClaimsExchangeOutboxIntent[]
 
   @@map("organizations")
 }
@@ -314,6 +315,7 @@ model Facility {
   validationRuns ValidationRun[]
 
   claimsExchangeProfileVersions ClaimsExchangeProfileVersion[]
+  claimsExchangeOutboxIntents   ClaimsExchangeOutboxIntent[]
 
   @@index([organizationId])
   @@map("facilities")
@@ -805,6 +807,7 @@ model FacilityRegulatoryProfile {
   encounters Encounter[]
   validationRuns ValidationRun[]
   claimsExchangeProfileVersions ClaimsExchangeProfileVersion[]
+  claimsExchangeOutboxIntents   ClaimsExchangeOutboxIntent[]
 
   @@index([facilityId])
   @@index([status])
@@ -1117,6 +1120,8 @@ model User {
   exceptionClosureEventsRecorded         ExceptionClosureEvent[]         @relation("ExceptionClosureEventRecordedBy")
   claimsExchangeProfileVersionsRecorded ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionRecordedBy")
   claimsExchangeProfileEventsActed       ClaimsExchangeProfileEvent[]   @relation("ClaimsExchangeProfileEventActor")
+  claimsExchangeOutboxIntentsRecorded    ClaimsExchangeOutboxIntent[]   @relation("ClaimsExchangeOutboxIntentRecordedBy")
+  claimsExchangeOutboxEventsActed        ClaimsExchangeOutboxEvent[]    @relation("ClaimsExchangeOutboxEventActor")
   @@unique([email])
   @@map("user")
 }
@@ -1192,6 +1197,8 @@ model OrganizationMembership {
   custodiedClaimsExchangeProfileVersions ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionCustodian")
   recordedClaimsExchangeProfileVersions  ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionRecordedByMembership")
   claimsExchangeProfileEventsActed       ClaimsExchangeProfileEvent[]   @relation("ClaimsExchangeProfileEventActorMembership")
+  recordedClaimsExchangeOutboxIntents    ClaimsExchangeOutboxIntent[]   @relation("ClaimsExchangeOutboxIntentRecordedByMembership")
+  claimsExchangeOutboxEventsActed        ClaimsExchangeOutboxEvent[]    @relation("ClaimsExchangeOutboxEventActorMembership")
 
   @@unique([organizationId, userId])
   @@index([userId])
@@ -1917,6 +1924,7 @@ model Claim {
   exceptionResolutionEvents      ExceptionResolutionEvent[]
   exceptionEscalationEvents      ExceptionEscalationEvent[]
   exceptionClosureEvents         ExceptionClosureEvent[]
+  claimsExchangeOutboxIntents    ClaimsExchangeOutboxIntent[]
 
   @@index([encounterId, createdAt])
   @@map("claims")
@@ -2221,6 +2229,7 @@ model ClaimFreeze {
   createdBy        User                         @relation("ClaimFreezeCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
   evidenceManifest ClaimFreezeEvidenceManifest?
   lifecycleEvents  ClaimFreezeLifecycleEvent[]
+  claimsExchangeOutboxIntents ClaimsExchangeOutboxIntent[]
   correctedBy      ClaimCorrectionLink?        @relation("ClaimCorrectionPrior")
   corrects         ClaimCorrectionLink?        @relation("ClaimCorrectionCorrected")
   revenueSourceEvidence RevenueSourceEvidence[]
@@ -2289,6 +2298,7 @@ model ClaimFreezeLifecycleEvent {
 
   claimFreeze ClaimFreeze @relation(fields: [claimFreezeId], references: [id], onDelete: Restrict)
   actor       User        @relation("ClaimFreezeLifecycleEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  claimsExchangeOutboxIntents ClaimsExchangeOutboxIntent[]
 
   @@unique([claimFreezeId, sequence])
   @@index([actorUserId])
@@ -3067,6 +3077,7 @@ model ClaimsExchangeProfileVersion {
   supersedesVersion         ClaimsExchangeProfileVersion?  @relation("ClaimsExchangeProfileVersionSupersedes", fields: [supersedesVersionId], references: [id], onDelete: Restrict)
   supersededBy              ClaimsExchangeProfileVersion[] @relation("ClaimsExchangeProfileVersionSupersedes")
   events                    ClaimsExchangeProfileEvent[]
+  claimsExchangeOutboxIntents ClaimsExchangeOutboxIntent[]
 
   @@unique([id, organizationId, facilityId, routeType, environment], map: "claims_exchange_profile_versions_scope_key")
   @@index([organizationId, facilityId, routeType, environment])
@@ -3107,4 +3118,90 @@ model ClaimsExchangeProfileEvent {
   @@index([actorUserId])
   @@index([actorMembershipId])
   @@map("claims_exchange_profile_events")
+}
+
+// A9.5 — one governed, duplicate-safe internal dispatch intent (A9-OUTBOX-INTENT-1) for one exact A6.7 frozen submission
+// on one registered route and environment. Append-only; disposition and hold kind are derived from the events, never
+// stored. facility_id and facility_regulatory_profile_id are the FROZEN header's. Only ids, codes, digests and database
+// times are stored: no claim bytes, mapped bytes, output digest, schema package or PHI. The mapping columns are CHECKed
+// NULL under this contract. Inserts are allowed only to the separate writer login (K1, Q21).
+model ClaimsExchangeOutboxIntent {
+  id                          String   @id @default(uuid()) @db.Uuid
+  organizationId              String   @map("organization_id") @db.Uuid
+  facilityId                  String   @map("facility_id") @db.Uuid
+  facilityRegulatoryProfileId String   @map("facility_regulatory_profile_id") @db.Uuid
+  claimId                     String   @map("claim_id") @db.Uuid
+  submissionId                String   @map("submission_id") @db.Uuid
+  intentKind                  String   @map("intent_kind") @db.Text
+  routeType                   String   @map("route_type") @db.Text
+  environment                 String   @db.Text
+  profileVersionId            String?  @map("profile_version_id") @db.Uuid
+  profileFingerprintSha256    String?  @map("profile_fingerprint_sha256") @db.Char(64)
+  submissionContract          String   @map("submission_contract") @db.Text
+  payloadSchema               String   @map("payload_schema") @db.Text
+  payloadSha256               String   @map("payload_sha256") @db.Char(64)
+  manifestSha256              String   @map("manifest_sha256") @db.Char(64)
+  packageSealSha256           String   @map("package_seal_sha256") @db.Char(64)
+  releaseEventId              String   @map("release_event_id") @db.Uuid
+  releaseLastSequence         Int      @map("release_last_sequence")
+  correctionLineageDigest     String   @map("correction_lineage_digest") @db.Char(64)
+  mappingPackageId            String?  @map("mapping_package_id") @db.Text
+  mappingDigest               String?  @map("mapping_digest") @db.Char(64)
+  holdReasonCode              String?  @map("hold_reason_code") @db.Text
+  recordedByUserId            String   @map("recorded_by_user_id") @db.Uuid
+  recordedByMembershipId      String   @map("recorded_by_membership_id") @db.Uuid
+  contractVersion             String   @map("contract_version") @db.Text
+  recordedAt                  DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization              Organization                  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  facility                  Facility                      @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  facilityRegulatoryProfile FacilityRegulatoryProfile     @relation(fields: [facilityRegulatoryProfileId], references: [id], onDelete: Restrict, map: "claims_exchange_outbox_intents_facility_regulatory_profil_fkey")
+  claim                     Claim                         @relation(fields: [claimId], references: [id], onDelete: Restrict)
+  submission                ClaimFreeze                   @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  profileVersion            ClaimsExchangeProfileVersion? @relation(fields: [profileVersionId], references: [id], onDelete: Restrict)
+  releaseEvent              ClaimFreezeLifecycleEvent     @relation(fields: [releaseEventId], references: [id], onDelete: Restrict)
+  recordedBy                User                          @relation("ClaimsExchangeOutboxIntentRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  recordedByMembership      OrganizationMembership        @relation("ClaimsExchangeOutboxIntentRecordedByMembership", fields: [recordedByMembershipId], references: [id], onDelete: Restrict)
+  events                    ClaimsExchangeOutboxEvent[]
+
+  @@unique([organizationId, submissionId, routeType, environment], map: "claims_exchange_outbox_intents_key")
+  @@unique([id, organizationId], map: "claims_exchange_outbox_intents_id_organization_key")
+  @@index([submissionId])
+  @@index([claimId])
+  @@index([facilityId])
+  @@index([facilityRegulatoryProfileId], map: "claims_exchange_outbox_intents_facility_regulatory_profil_idx")
+  @@index([profileVersionId])
+  @@index([releaseEventId])
+  @@index([recordedByUserId])
+  @@index([recordedByMembershipId])
+  @@map("claims_exchange_outbox_intents")
+}
+
+// A9.5 — one internal event of an outbox intent, in intent-local sequence: REGISTER_INTENT, PLACE_INTERNAL_HOLD,
+// CLEAR_INTERNAL_HOLD or CANCEL_INTENT. Each names exactly its predecessor (a partial unique index allows one successor
+// per event). Append-only; inserts only by the separate writer login (K1, Q21).
+model ClaimsExchangeOutboxEvent {
+  id                String   @id @default(uuid()) @db.Uuid
+  intentId          String   @map("intent_id") @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  sequence          Int
+  eventCode         String   @map("event_code") @db.Text
+  reasonCode        String?  @map("reason_code") @db.Text
+  priorEventId      String?  @map("prior_event_id") @db.Uuid
+  actorUserId       String   @map("actor_user_id") @db.Uuid
+  actorMembershipId String   @map("actor_membership_id") @db.Uuid
+  contractVersion   String   @map("contract_version") @db.Text
+  recordedAt        DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  intent          ClaimsExchangeOutboxIntent  @relation(fields: [intentId, organizationId], references: [id, organizationId], onDelete: Restrict, map: "claims_exchange_outbox_events_intent_scope_fkey")
+  priorEvent      ClaimsExchangeOutboxEvent?  @relation("ClaimsExchangeOutboxEventPrior", fields: [priorEventId], references: [id], onDelete: Restrict)
+  nextEvents      ClaimsExchangeOutboxEvent[] @relation("ClaimsExchangeOutboxEventPrior")
+  actor           User                        @relation("ClaimsExchangeOutboxEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorMembership OrganizationMembership      @relation("ClaimsExchangeOutboxEventActorMembership", fields: [actorMembershipId], references: [id], onDelete: Restrict)
+
+  @@unique([intentId, sequence])
+  @@index([intentId, organizationId])
+  @@index([actorUserId])
+  @@index([actorMembershipId])
+  @@map("claims_exchange_outbox_events")
 }

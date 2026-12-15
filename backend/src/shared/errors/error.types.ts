@@ -293,6 +293,17 @@ export const apiErrorCodes = [
   // found a corrupted history; nothing was written or derived.
   'CLAIMS_EXCHANGE_PROFILE_CONFLICT',
   'CLAIMS_EXCHANGE_PROFILE_INTEGRITY',
+  // A9.5 (A9-OUTBOX-INTENT-1): a new registration whose submission is not RELEASE_ELIGIBLE, or whose submission was
+  // corrected; an existing key whose replay conditions do not hold; an internal event that is not a legal next step or
+  // does not name the intent's latest event; a write that could not be recorded safely; or source, scope or history
+  // integrity that does not hold. Nothing was written.
+  'CLAIMS_EXCHANGE_OUTBOX_NOT_RELEASED',
+  'CLAIMS_EXCHANGE_OUTBOX_CORRECTION_CONFLICT',
+  'CLAIMS_EXCHANGE_OUTBOX_KEY_CONFLICT',
+  'CLAIMS_EXCHANGE_OUTBOX_TRANSITION_REFUSED',
+  'CLAIMS_EXCHANGE_OUTBOX_PREDECESSOR_MISMATCH',
+  'CLAIMS_EXCHANGE_OUTBOX_CONFLICT',
+  'CLAIMS_EXCHANGE_OUTBOX_INTEGRITY',
 ] as const
 
 export type ApiErrorCode = (typeof apiErrorCodes)[number]

@@ -110,6 +110,7 @@ import { claimsExchangeRouteRouter } from './modules/claims-exchange-route/route
 import { exchangeIntentRouter } from './modules/exchange-intent/exchange-intent.route.ts'
 import { codingValidationRouter } from './modules/coding-validation/coding-validation.route.ts'
 import { dubaiClaimMappingRouter } from './modules/dubai-claim-mapping/map.route.ts'
+import { outboxIntentRouter, outboxSubmissionRouter } from './modules/claims-exchange-outbox/outbox.route.ts'
 
 export const app = express()
 
@@ -473,6 +474,11 @@ app.use('/api/facilities', claimsExchangeProfileRouter)
 app.use('/api/facilities', claimsExchangeRouteRouter)
 app.use('/api/encounters', exchangeIntentRouter)
 app.use('/api/claim-submissions', dubaiClaimMappingRouter)
+// A9.5 - the durable internal outbox (A9-OUTBOX-INTENT-1): register one governed intent for a frozen submission on one
+// registered route, record an internal hold, clear or cancel, and read the intent and its history. Internal governance
+// only: no dispatch, delivery, retry worker, payer or regulator call, and transportAuthorized is always false.
+app.use('/api/claim-submissions', outboxSubmissionRouter)
+app.use('/api/claim-outbox-intents', outboxIntentRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)

@@ -309,6 +309,12 @@ export const permissionCodes = [
   'integrationProfile.review',
   'integrationProfile.suspend',
   'integrationProfile.read',
+  // A9.5 - registering a governed internal outbox intent for one frozen submission on one registered route (Admin),
+  // governing it with an internal hold, clear or cancel event (Admin), and reading it (Admin, Viewer). None of them sends,
+  // queues for delivery, authorizes transport or contacts a payer or regulator.
+  'claimsOutbox.register',
+  'claimsOutbox.govern',
+  'claimsOutbox.read',
 ] as const
 
 export type PermissionCode = (typeof permissionCodes)[number]
