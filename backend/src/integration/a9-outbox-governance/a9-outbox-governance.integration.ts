@@ -87,6 +87,7 @@ import {
   suiteLines,
   type SuiteLine,
 } from './a95-support.ts'
+import { RULES, PROOF_TEXT, branchFactsOf, createProver, levelKey, nestedEntriesOf, type NestedEntry } from './a95-nested.ts'
 
 // A9.5 — focused acceptance for the Durable Outbox Intent (A9-OUTBOX-INTENT-1, packet v4, T001–T130).
 //
@@ -2235,115 +2236,128 @@ async function main() {
   await apiReady('the checks after the regression chain')
   const a94Rows = suiteLines(a94Chain.output, 'A9.4')
   const a94Failing = a94Rows.filter((row) => row.verdict === 'FAIL').map((row) => row.id)
-  const a94Verdict = (id: string) => a94Rows.find((row) => row.id === id)?.verdict ?? 'missing'
   const a94Summary = a94Chain.output.match(/\[A9\.4\] automated summary: (\d+)\/(\d+) PASS/)
   const a94Ran = a94Summary !== null && a94Rows.some((row) => row.id === 'T130') && !/\[A9\.4\] RUN ABORTED|\[A9\.4\] uncaught error|\[A9\.4\] INVALID RUN/.test(a94Chain.output)
   const a94Passing = a94Rows.filter((row) => row.verdict === 'PASS').length
   for (const text of a94Chain.output.split(/\r?\n/).filter((l) => /^\[A9\.4\] T\d{3} .* \.{3,} FAIL|RUN ABORTED|uncaught error|INVALID RUN/.test(l))) progress(`nested: ${text.slice(0, 300)}`)
 
-  // A9.4 asserts facts about its own branch (name, parity, allowlist, no migration, no outbox, its pushed HEAD, its PR)
-  // and re-proves its nested causes against that branch. On A9.5 those statements are obsolete by design: A9.4 is on
-  // main and A9.5 is the approved outbox with one additive migration. Each is categorized and re-proved here on THIS
-  // branch; any A9.4 FAIL not in this table is an undocumented failure.
-  type Category = 'BRANCH' | 'HEAD' | 'SCOPE' | 'AGGREGATE'
-  const a94Category: Record<string, { category: Category; reason: string }> = {
-    T006: { category: 'BRANCH', reason: "A9.4 'Feature branch based on clean synchronized main' requires the A9.4 feature branch name; THIS branch's base and parity are proved by T001 and T127 here" },
-    T007: { category: 'SCOPE', reason: "A9.4 'Scope allowlist excludes A9.5–A9.9 writers' was written before A9.5 existed; A9.5 is the approved durable outbox intent writer (packet v3), its paths are this branch's §9 allowlist (T007 here) and no A9.6–A9.9 path exists (T010)" },
-    T009: { category: 'SCOPE', reason: "A9.4 'No new schema migration unless separately approved' counts the A9.5 migration, which packet v4 approves; it is the only one, additive, and every earlier checksum is unchanged (T008, T009 here)" },
-    T086: { category: 'SCOPE', reason: "A9.4's no-outbox statement counts the two A9.5 tables; they are the approved A9.5 outbox (T008 here) and A9.4's own code is unchanged from main (T051, T120 here)" },
-    T115: { category: 'SCOPE', reason: "A9.4 'Migration status/hash parity retained' requires the migration set to equal main's; this branch adds exactly the approved A9.5 migration and every earlier file and checksum is unchanged (T008, T123 here)" },
-    T116: { category: 'AGGREGATE', reason: "A9.4 'A9.3/2/1 substantive chain passes' names only nested items whose causes are re-proved here (T125)" },
-    T122: { category: 'HEAD', reason: "A9.4 'Second independent run same exact pushed HEAD' compares HEAD with origin/feature/a9-4-…; THIS run's identity is proved by T127 and T128 here" },
-    T123: { category: 'HEAD', reason: "A9.4 'Branch and remote parity at completion' requires the A9.4 tracking branch; THIS branch's parity is proved by T127 here" },
-    T124: { category: 'HEAD', reason: "A9.4 'Clean tracked tree captured' requires the A9.4 tracking branch; THIS branch's clean tree is proved by T127 here" },
-    T125: { category: 'AGGREGATE', reason: "A9.4 'Nested raw logs and branch-only reasons preserved' re-proves each nested cause against the A9.4 branch; here every one is re-proved on this branch (T125)" },
-    T130: { category: 'HEAD', reason: "A9.4 'Architecture owner receives PR; no self-merge' looks for an open pull request from the A9.4 branch, which was merged as 762683a (PR #117); THIS branch's own pull request is proved by T130 here" },
-  }
-  const a94Undocumented = a94Failing.filter((id) => !(id in a94Category))
-  check(
-    'T124',
-    'Nested A9.4 → A9.1 → A8.10 → A1 and CRG substantive checks pass',
-    a94Ran && a94Undocumented.length === 0 && Number(a94Summary?.[2]) - Number(a94Summary?.[1]) === a94Failing.length && a94Passing === 130 - a94Failing.length && a94Passing >= 115 &&
-      ['T117', 'T118', 'T119'].every((id) => a94Verdict(id) === 'PASS'),
-    !a94Ran
-      ? 'the A9.4 suite did not complete'
-      : a94Undocumented.length > 0
-        ? `undocumented A9.4 failures: ${a94Undocumented.join(', ')}`
-        : `${(a94Chain.output.match(/\[A9\.4\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A9.4] automated summary: ', 'A9.4 ')}; all ${a94Passing} substantive checks PASS and every failure (${a94Failing.join(', ') || 'none'}) is a documented branch-only item; A9.4 T116 (A9.3/2/1) ${a94Verdict('T116')}, T117 (A8.10 → A1) ${a94Verdict('T117')}, T118 (A6.7/8/9) ${a94Verdict('T118')}, T119 (CRG-A/B) ${a94Verdict('T119')}`,
-  )
-
-  // The nested evidence: every original FAIL line A9.4 printed, and every deeper nested FAIL line A9.4 kept in its own
-  // evidence log (verified against the digest A9.4 printed), each with its category and re-proved on THIS branch.
+  // A9.4 asserts facts about its own branch, and every suite it nests (A9.3 … A6.6 and the CRG paths) asserts facts
+  // about its own: branch name and parity, allowlist, no new migration or table, no outbox, its pushed HEAD, its PR. On
+  // A9.5 those statements no longer hold by design, and each such failure propagates upward through every aggregate that
+  // nests it. a95-nested.ts holds the written rule of every such suite and check (its category and the cause it names)
+  // and re-proves that cause against THIS branch from the facts below. A failure with no rule is undocumented; a rule
+  // whose cause does not hold here is unproved. Either fails T124 or T125, and no FAIL line is removed or relabelled.
   const headNow = git('rev-parse HEAD')
   const originHead = gitArgs(['rev-parse', '--verify', '--quiet', `origin/${a95Branch}`])
   const atThisHead = originHead === headNow && headNow === headAtStart
   const TRACKING = `${a95Branch}...origin/${a95Branch}`
   const digestsIn = (text: string, prefix: string, idTag: string) => new Map([...text.matchAll(new RegExp(`(${prefix}-[a-z0-9-]+-${idTag}-\\d{13}\\.log) ([0-9a-f]{64})`, 'g'))].map((m) => [m[1], m[2]]))
   const a94Digests = digestsIn(a94Chain.output, 'a94', 'A94')
-  const a94EvidenceName = [...a94Digests.keys()].find((n) => n.startsWith('a94-nested-evidence-')) ?? ''
-  const a94EvidenceText = a94EvidenceName !== '' && existsSync(a94EvidenceName) && sha256Of(readFileSync(a94EvidenceName)) === a94Digests.get(a94EvidenceName) ? readFileSync(a94EvidenceName, 'utf8') : null
-  type Entry = { line: string; outer: string; id: string; detail: string; category: Category | null; reason: string }
-  const failParts = (line: string) => line.match(/^\[([^\]]+)\](?: +nested: \[[^\]]+\])* +(\S+) .* \.{3,} FAIL - (.*)$/)
-  const a94Top: Entry[] = a94Rows
-    .filter((row) => row.verdict === 'FAIL')
-    .map((row) => {
-      const parts = failParts(row.line)
-      return { line: row.line, outer: 'A9.4', id: row.id, detail: parts?.[3] ?? '', category: a94Category[row.id]?.category ?? null, reason: a94Category[row.id]?.reason ?? '' }
-    })
-  const deeper: Entry[] = []
-  let outer = ''
-  for (const text of (a94EvidenceText ?? '').split('\n')) {
-    const section = text.match(/^== (.+)$/)
-    if (section) outer = section[1]
-    const entry = text.match(/^\[(BRANCH|HEAD|SCOPE|AGGREGATE|UNCATEGORIZED)\] (.*)$/)
-    if (entry) {
-      const parts = failParts(entry[2])
-      deeper.push({ line: entry[2], outer, id: parts?.[2] ?? '', detail: parts?.[3] ?? '', category: entry[1] === 'UNCATEGORIZED' ? null : (entry[1] as Category), reason: `categorized ${entry[1]} by A9.4` })
-    }
-  }
-  const listAfter = (text: string, label: RegExp) => ((text.match(label) ?? ['', ''])[1] ?? '').split(/[,;] /).map((s) => s.trim().replace(/[,;]$/, '')).filter(Boolean)
-  const pathsInScope = (paths: string[]) => paths.every((p, i) => changedPaths.includes(p) || (i === paths.length - 1 && p.length > 0 && changedPaths.some((c) => c.startsWith(p))) || committedFiles(p).length > 0)
-  const historicalBranchMerged = (d: string) => [...d.matchAll(/branch (feature\/[\w.-]+)/g)].every((m) => m[1] === a95Branch || (mergeOf(m[1]) !== '' && gitOk(`merge-base --is-ancestor ${mergeOf(m[1])} HEAD`)))
-  const namedShas = (text: string) => [...text.matchAll(/\bas ([0-9a-f]{7,40})\b/g)].map((m) => m[1])
-  const provedEntry = (e: Entry, all: Entry[]): boolean => {
-    if (e.category === null) return false
-    const d = e.detail
-    if (e.category === 'BRANCH') return namedShas(d).every((sha) => gitOk(`merge-base --is-ancestor ${sha} HEAD`)) && historicalBranchMerged(d) && outOfScope.length === 0
-    if (e.category === 'SCOPE') return outOfScope.length === 0 && pathsInScope(listAfter(d, /^(?:unexpected|changed|outside §9|owner paths changed): (.*)$/))
-    if (e.category === 'HEAD') return atThisHead && dirtyAtStart.length === 0
-    // AGGREGATE: every other item of the evidence is re-proved here.
-    return all.filter((x) => x.category !== 'AGGREGATE').every((x) => provedEntry(x, all))
-  }
-  const nestedEvidence = [...a94Top, ...deeper]
-  const uncategorized = nestedEvidence.filter((e) => e.category === null)
-  const unproved = nestedEvidence.filter((e) => e.category !== null && !provedEntry(e, nestedEvidence))
+  const nested = nestedEntriesOf(a94Chain.output, (name) => (existsSync(name) ? readFileSync(name) : null), sha256Of)
+  const liveTables = await dbTables()
+  const nestedFacts = branchFactsOf(
+    { gitArgs, gitOk: (args) => spawnSync('git', args, { encoding: 'utf8' }).status === 0 },
+    {
+      branch: a95Branch,
+      moduleDir: MODULE_DIR,
+      harnessDir: HARNESS_DIR,
+      migrationDir: MIGRATION_DIR,
+      ownTables: [INTENTS, EVENTS],
+      ownPath,
+      script: SCRIPT,
+      permissions: PACKET.permissions,
+      errors: PACKET.errors,
+      auditActions: [AUDIT_ACTION],
+      priorOwnerDirs: A9_OWNER_DIRS,
+      // A9.2's service is read by its own route and by the approved consumers: the A9.3 service, and the A9.4 and A9.5
+      // owner readers (each through the A9.2 service, never its repository).
+      routeServiceConsumers: [
+        'backend/src/modules/claims-exchange-route/route.route.ts',
+        'backend/src/modules/exchange-intent/exchange-intent.service.ts',
+        'backend/src/modules/dubai-claim-mapping/map.owner-readers.ts',
+        `${MODULE_DIR}/outbox.owner-readers.ts`,
+      ],
+      // The four bundled A7 harnesses whose table patterns CRG-01's CRG-G08 reviews.
+      crgBundledHarnesses: ['a7-evidence-classification', 'a7-evidence-gate', 'a7-evidence-case', 'a7-case-prerequisite'].map(
+        (dir) => committedFiles(`backend/src/integration/${dir}`).find((p) => p.endsWith('.integration.ts')) ?? '',
+      ),
+    },
+    {
+      liveTables,
+      appliedChecksumsMatch: checksumMismatch.length === 0 && appliedChecksums.length === headMigrationDirs.length,
+      v1CodingTables: liveTables.filter((t) => /^coding_release/.test(t)).length,
+    },
+    { headNow, atThisHead, cleanAtStart: dirtyAtStart.length === 0 },
+  )
+  const prover = createProver(nested.entries, nestedFacts)
+  const verdictOf = (e: NestedEntry) => (e.rule === null ? 'UNCATEGORIZED' : prover.proved(e) ? 'proved' : 'NOT PROVED')
+  const a94Top = nested.entries.filter((e) => e.full.length === 1)
+  const a94Undocumented = a94Failing.filter((id) => !RULES['A9.4'][id])
+  const a94Unproved = a94Top.filter((e) => verdictOf(e) !== 'proved').map((e) => e.id)
+  const a94Substantive = a94Rows.filter((row) => !RULES['A9.4'][row.id])
+  check(
+    'T124',
+    'Nested A9.4 → A9.1 → A8.10 → A1 and CRG substantive checks pass',
+    a94Ran && a94Undocumented.length === 0 && a94Unproved.length === 0 && same(a94Top.map((e) => e.id), a94Failing) && Number(a94Summary?.[2]) === 130 &&
+      Number(a94Summary?.[2]) - Number(a94Summary?.[1]) === a94Failing.length && a94Passing === 130 - a94Failing.length && a94Substantive.length > 0 && a94Substantive.every((row) => row.verdict === 'PASS'),
+    !a94Ran
+      ? 'the A9.4 suite did not complete'
+      : a94Undocumented.length > 0
+        ? `undocumented A9.4 failures: ${a94Undocumented.join(', ')}`
+        : a94Unproved.length > 0
+          ? `A9.4 failures whose cause is not re-proved on this branch: ${a94Unproved.join(', ')}`
+          : `${(a94Chain.output.match(/\[A9\.4\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A9.4] automated summary: ', 'A9.4 ')}; every one of its ${a94Substantive.length} checks outside its written rules PASS (${a94Substantive.filter((row) => row.verdict === 'PASS').length}); its ${a94Failing.length} failures (${a94Failing.join(', ') || 'none'}) are each a written branch, HEAD, scope or aggregate rule of A9.4 whose cause is re-proved on this branch, and their nesting is re-proved level by level in T125`,
+  )
+
+  // The nested evidence: every original FAIL line of every level, verbatim, read from the raw log each parent ran and
+  // judged (found through the digest each parent printed, and matching it), with its level, rule and re-proof.
+  const nestedEvidence = nested.entries
+  const uncategorized = nestedEvidence.filter((e) => e.rule === null)
+  const unproved = nestedEvidence.filter((e) => e.rule !== null && !prover.proved(e))
   const evidenceLog = `a95-nested-evidence-${runId}.log`
+  const proofKinds = [...new Set(nestedEvidence.flatMap((e) => e.rule?.proofs ?? []))].sort()
   const evidenceText = [
     `A9.5 — nested regression evidence, run ${runId} at HEAD ${headNow}`,
-    'Every original FAIL result of the A9.4 chain, verbatim, with its N/A category (BRANCH | HEAD | SCOPE | AGGREGATE) and whether its cause was re-proved on this branch; an A9.4 item carries its written reason.',
-    `The full A9.4 output is kept in ${a94Log}; the deeper levels in A9.4's evidence log ${a94EvidenceName || '(missing)'}, verified against the SHA-256 A9.4 printed.`,
+    'Every original FAIL line of every nested level, verbatim, with the written rule of its own suite and check (category BRANCH | HEAD | SCOPE | AGGREGATE, and the cause it names) and whether that cause was re-proved on this branch.',
+    'A cut line (its parent kept 300 characters) is proved through the same check of the same suite printed in full in another chain.',
     '',
-    '== A9.4',
-    ...a94Top.flatMap((e) => [`[${e.category ?? 'UNCATEGORIZED'}] ${e.line}`, `    cause re-proved on this branch: ${provedEntry(e, nestedEvidence) ? 'yes' : 'NO'}`, `    reason: ${e.reason || 'NONE'}`]),
+    '== raw logs, each found through the digest its parent printed',
+    `A9.4 ${a94Log} (this suite's own capture)`,
+    ...nested.logs.map((l) => `${l.outer} ${l.name || '(not named by its parent)'} ${l.sha256 || '-'} ${l.verified ? 'digest verified' : 'NOT VERIFIED'}`),
+    `${nested.compared} nested lines printed by the parents each begin a line of the child's log; disagreeing: ${nested.disagreeing.length}${nested.disagreeing.length ? ` (${nested.disagreeing.slice(0, 5).join(' | ')})` : ''}`,
     '',
-    '== deeper levels (from A9.4)',
-    ...deeper.flatMap((e) => [`[${e.category ?? 'UNCATEGORIZED'}] ${e.line}`, `    level: ${e.outer}; cause re-proved on this branch: ${provedEntry(e, nestedEvidence) ? 'yes' : 'NO'}`]),
+    '== what each proof re-proves on this branch',
+    ...proofKinds.map((kind) => `${kind}: ${PROOF_TEXT[kind as keyof typeof PROOF_TEXT]}`),
+    '',
+    '== branch facts',
+    ...Object.entries(nestedFacts.checks).map(([name, ok]) => `${name}: ${ok}`),
+    `tables outside main's migrations: ${nestedFacts.offMainTables.join(', ') || 'none'}; changed paths: ${nestedFacts.changedPaths.length}; outside the A9.5 allowlist: ${nestedFacts.outOfScope.length}`,
+    '',
+    '== entries',
+    ...nestedEvidence.flatMap((e) => [
+      `[${e.rule?.category ?? 'UNCATEGORIZED'}] ${e.line}`,
+      `    level: ${levelKey(e)} ${e.id}; rule: ${e.rule ? e.rule.proofs.join('+') : 'NONE'}${e.cut ? '; cut by its parent' : ''}; cause re-proved on this branch: ${verdictOf(e)}`,
+    ]),
     '',
   ].join('\n')
   writeFileSync(evidenceLog, evidenceText)
-  for (const id of a94Failing) if (a94Category[id]) state.notApplicable += 1
-  const categoryCounts = (['BRANCH', 'HEAD', 'SCOPE', 'AGGREGATE'] as Category[]).map((c) => `${nestedEvidence.filter((e) => e.category === c).length} ${c}`).join(', ')
+  for (const id of a94Failing) if (RULES['A9.4'][id]) state.notApplicable += 1
+  const categoryCounts = (['BRANCH', 'HEAD', 'SCOPE', 'AGGREGATE'] as const).map((c) => `${nestedEvidence.filter((e) => e.rule?.category === c).length} ${c}`).join(', ')
+  const levels = new Set(nestedEvidence.map((e) => e.full[e.full.length - 1]))
   check(
     'T125',
     'All historical nested FAIL lines retained and categorized with substitute proof',
-    a94Ran && a94EvidenceText !== null && uncategorized.length === 0 && unproved.length === 0 && a94Undocumented.length === 0 && nestedEvidence.every((e) => evidenceText.includes(`[${e.category}] ${e.line}`)),
-    a94EvidenceText === null
-      ? `A9.4's own nested evidence log was not found or did not match the digest A9.4 printed (${a94EvidenceName || 'no name printed'})`
-      : uncategorized.length > 0
-        ? `not a documented branch-only item of its level: ${uncategorized.map((e) => `${e.outer} ${e.id}`).join(', ').slice(0, 400)}`
-        : unproved.length > 0
-          ? `cause not re-proved on this branch: ${unproved.map((e) => `${e.outer} ${e.id}`).join(', ').slice(0, 400)}`
-          : `all ${nestedEvidence.length} original nested FAIL lines (A9.4 ${a94Top.length}, deeper levels ${deeper.length}) are kept verbatim in backend/${evidenceLog}, each a documented branch-only item of its own level (${categoryCounts}) whose cause is re-proved on this branch; the A9.4 items carry written reasons`,
+    a94Ran && nested.complete && nested.disagreeing.length === 0 && nested.compared > 0 && a94Top.length === a94Failing.length && uncategorized.length === 0 && unproved.length === 0 &&
+      nestedEvidence.every((e) => evidenceText.includes(`[${e.rule?.category}] ${e.line}`)),
+    !nested.complete
+      ? `a nested raw log was not named by its parent or did not match the digest its parent printed: ${nested.logs.filter((l) => !l.verified).map((l) => `${l.outer} ${l.name || '(none)'}`).join(', ')}`
+      : nested.disagreeing.length > 0
+        ? `nested lines a parent printed that are not in the child's log: ${nested.disagreeing.slice(0, 5).join(' | ')}`
+        : uncategorized.length > 0
+          ? `not a documented branch-only item of its level: ${uncategorized.map((e) => `${levelKey(e)} ${e.id}`).join(', ').slice(0, 400)}`
+          : unproved.length > 0
+            ? `cause not re-proved on this branch: ${unproved.map((e) => `${levelKey(e)} ${e.id}`).join(', ').slice(0, 400)}`
+            : `all ${nestedEvidence.length} original nested FAIL lines of ${levels.size} levels (A9.4 ${a94Top.length}; ${nestedEvidence.filter((e) => e.cut).length} cut by their parent) are kept verbatim in backend/${evidenceLog}, read from ${nested.logs.length} digest-verified raw logs that agree with their parents (${nested.compared} lines); each is a written rule of its own suite and check (${categoryCounts}) whose cause is re-proved on this branch`,
   )
   const printedIds = state.printed.map((line) => line.match(new RegExp(`^\\[${TAG.replace('.', '\\.')}\\] (T\\d{3}) `))?.[1]).filter((id): id is string => !!id)
   const expectedSoFar = Array.from({ length: 125 }, (_, i) => `T${String(i + 1).padStart(3, '0')}`)
@@ -2408,10 +2422,15 @@ async function main() {
   const originIsRepo = originUrl === `https://github.com/${PR_REPO}` || originUrl === `https://github.com/${PR_REPO}.git`
   let openPulls: OpenPull[] | null = null
   let lookupProblem = ''
+  // In CI the workflow passes its own read-only job token (SBN_GITHUB_TOKEN; contents and pull requests, read only),
+  // because anonymous calls from shared runner addresses hit the API's rate limit (run 49306958377 answered HTTP 403).
+  // It is sent to api.github.com only and never printed; without it the lookup is anonymous, as before.
+  const apiToken = process.env.SBN_GITHUB_TOKEN ?? ''
+  const tokenUsed = apiToken.length > 0
   try {
     const query = `state=open&head=${encodeURIComponent(`${PR_REPO.split('/')[0]}:${a95Branch}`)}&per_page=100`
     const response = await fetch(`https://api.github.com/repos/${PR_REPO}/pulls?${query}`, {
-      headers: { accept: 'application/vnd.github+json', 'user-agent': 'sbn-regression-harness', 'x-github-api-version': '2022-11-28' },
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'sbn-regression-harness', 'x-github-api-version': '2022-11-28', ...(tokenUsed ? { authorization: `Bearer ${apiToken}` } : {}) },
       signal: AbortSignal.timeout(20_000),
     })
     if (response.ok) {
@@ -2451,7 +2470,7 @@ async function main() {
     'T130',
     'PR filed with base/head/tree, clean status, original logs and no self-merge',
     pullVerified && branchMerges.length === 0 && !merged && dirtyNow.length === 0 && registerFlat.includes('A10-RISK-01 stays OPEN.') && registerFlat.includes('Self-merge is prohibited.'),
-    `${pullStatus}; tree ${treeOf(headNow).slice(0, 12)}; this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}): it is never merged by its author; the register keeps A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
+    `${pullStatus} (API read ${tokenUsed ? "with the CI job's read-only token" : 'anonymously'}); tree ${treeOf(headNow).slice(0, 12)}; this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}): it is never merged by its author; the register keeps A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
   )
 
   say(`\n[${TAG}] run ${runId} — HEAD ${git('rev-parse HEAD')}`)

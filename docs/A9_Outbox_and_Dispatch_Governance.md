@@ -24,9 +24,24 @@ delivery, or asserts receipt, acceptance or payment.
     corrections: Q21 writer credential isolation and Q22 role provisioning;
   - v4 (14 December 2026) answers Q21 and Q22 only. It keeps K2, K3, every accepted decision and the 130 acceptance
     tests.
-- **Final confirmation:** **PENDING.** Packet v4 has been sent to the architecture owner (auditor); no FINAL
-  ARCHITECTURE APPROVAL has been given yet. T005 fails until it is recorded here with its date, the approver's role
-  and the packet version.
+- **Final confirmation:** FINAL ARCHITECTURE APPROVAL of packet **v4**, given on **2026-12-15** by the **architecture
+  owner (auditor)**, limited to the documented synthetic internal-governance scope. Q21 and Q22 were accepted: the
+  separate writer login, the external provisioning, the fail-closed migration and the credential-boundary checks.
+  The review was of packet v4, the code at HEAD `77a93809d11d35dd65d5c896f3a3489cf6688ad8` and CI run `49306958377`
+  (124/130 in both runs, E1–E8 passed). Engineering FINAL PASS was **not** given with it; it stays on hold until the
+  corrections of the same review are done and two official runs pass 130/130 at the pull request's exact HEAD.
+- **Corrections required by the 2026-12-15 review (before engineering FINAL PASS):**
+  - T124/T125: every uncategorized nested failure is investigated; a genuine branch or scope difference is categorized
+    only with exact supporting evidence, and the original requirement is re-proved independently on this branch. No
+    failed check is suppressed, relabelled or bypassed (see "Nested regression evidence" below);
+  - T005: this approval is recorded here with its date, and the implementation-timing disclosure below is kept;
+  - the separate provisioning-workflow change is accepted and merged before this branch relies on it, and the exact
+    tooling and feature SHAs are kept in the evidence (see "Tooling predecessor" below);
+  - R-A95-1 stays explicitly open; development and CI results certify no production security;
+  - then the pull request is opened against clean main, and two independent official runs at its exact pushed HEAD
+    must each pass 130/130, with E1–E8 and complete evidence checksums.
+- **Authorization limit:** A9.5 remains internal dispatch governance only. No external send, worker activation or
+  payer outcome is authorized.
 - **Implementation timing (disclosed):** the implementation was started on **2026-12-13**, after packet v3 was
   written and **before** FINAL ARCHITECTURE APPROVAL was given, by the head developer's decision. Packet v3 itself
   states that nothing begins before that approval. The implementation follows packet v3 exactly, and the architecture
@@ -100,6 +115,23 @@ provisioning script creates or alters the writer login.
 **Outside this branch (disclosed):** the regression workflow `.github/workflows/regression.yml` runs the provisioning
 script before and after the migrations when a branch carries it. That change is a separate tooling pull request,
 merged before this one; this branch does not edit the workflow.
+
+### Tooling predecessor
+
+- **Branch:** `tooling/claims-outbox-writer-provisioning`, cut from `main` at `762683a`.
+- **First commit:** `2427d9d9b53356c8e6b1277a93c1512f32b9ae52`. It provisions and verifies the A9.5 writer login in CI.
+  Every pre-PR run of this branch, up to and including `49306958377`, used the workflow of that commit ("Use workflow
+  from" = the tooling branch).
+- **Second change, after the 2026-12-15 review:** the workflow passes its own read-only job token
+  (`SBN_GITHUB_TOKEN`; contents and pull requests, read only) to the regression step. In run `49306958377`, the
+  anonymous pull-request lookup of T130 was answered HTTP 403 (rate limit) on one runner. With the token, T130 reads
+  the pull request as an authenticated, read-only client. The token is sent only to `api.github.com` and is never
+  printed. The exact SHA of that commit is recorded with the tooling pull request.
+- **Order:** the tooling pull request is reviewed and accepted by the architecture owner and merged into `main` first.
+  This branch is then rebased onto that `main` without any merge commit (T001 and T130 require a branch with no
+  merge commit, based on current `main`), and its pull request is opened. The rebased SHAs replace
+  `cfc7ef2 … 77a9380`; those earlier SHAs, and the runs made at them, stay recorded here and in the evidence as
+  history.
 
 ## Contract register (`A9-OUTBOX-INTENT-1`)
 
@@ -334,6 +366,61 @@ membership in the writer and cannot `SET ROLE` to it. Two holders stay outside t
 
 Custody of the writer credential, and running the application as a non-superuser login, are deployment controls. The
 production custody procedure is proposed as an A10 hardening item; this contract does not claim it.
+
+**Status: OPEN** (kept open by the 2026-12-15 review). Both limitations above stay open. No development or CI result,
+and no FINAL approval of this package, certifies production security.
+
+## Nested regression evidence (T124, T125)
+
+A9.5 invokes A9.4, which nests A9.3 → A9.2 → A9.1 → A8.10. A8.10 runs two chains: A8.9 → A8.8 → … → A8.1 → A7.10 → …
+→ A7.1 → A6.10 → … → A6.6, and CRG-01B → (CRG-01 → A8.3 → …) and (A8.5 → A8.3 → …). Every one of these suites
+asserts facts about its own branch, written before A9.5 existed. In run `49306958377` (both runs 124/130) A9.4 failed
+16 checks and the chain printed 892 nested FAIL lines, 668 of which A9.4's own evidence log left UNCATEGORIZED. T124
+and T125 failed for that reason and for no other.
+
+**Investigation.** Each of the 892 lines was traced to its suite's committed check at main and to the condition that
+fails on this branch. Every one fails for a property of this branch, not of its owner:
+
+- **BRANCH** — the start gate names the suite's own feature branch, or main and approval commits checked against it;
+- **HEAD** — the suite's pushed HEAD, tracking branch, PR lookup or "checks before this one" count names its own branch;
+- **SCOPE** — the one approved A9.5 migration (70 against main's 69), the two approved A9.5 tables, the A9.5 module
+  directory, its two schema models, its contract literal `OUTBOX_CONTRACT`, its vocabulary (three permissions, seven
+  error codes, one audit action, the `app.ts` mounts), its `package.json` script, or its paths in the diff. The deepest
+  is A6.6 T081, which fails on any table matching `outbox`; CRG-01 CRG-G08 fails because two of the four A7 patterns it
+  reviews contain `outbox` and the A9.5 tables are not yet on main;
+- **AGGREGATE** — a check that requires a nested suite to pass, and so fails because of the items above.
+
+No line was found whose cause is a change of an earlier owner's behaviour, data or code.
+
+**What T124 and T125 now prove.** `backend/src/integration/a9-outbox-governance/a95-nested.ts` holds one written rule for
+each suite and check that fails here: its category and the cause it names, with the check's own table or path pattern
+copied from its committed harness. For every line, the harness re-proves that cause on this branch from facts it
+computes itself:
+
+- the line names this branch, or a commit that is an ancestor of HEAD, and this run is at the exact pushed HEAD on a
+  tree clean at the start;
+- the migrations are main's plus the one A9.5 migration, main's files are unchanged and every applied checksum matches;
+- the only live tables outside main's migrations are the two A9.5 tables, and each check's own pattern matches nothing
+  else outside main;
+- every changed path is on the A9.5 §9 allowlist; the only new module directory is A9.5's; the schema adds only the two
+  A9.5 models; the only contract literal added is `OUTBOX_CONTRACT`; the vocabulary added is exactly the packet's;
+- the A9.1–A9.4 owner directories and the CRG-01 module are unchanged; the importers of the A9.2 service are its route
+  and the approved consumers; every changed integration path is in the A9.5 harness directory;
+- for an aggregate, every nested failure the line names (or, where it names none, every failure below it) is itself
+  categorized and re-proved.
+
+The raw logs are read level by level, each through the SHA-256 its parent printed, and every nested line a parent printed
+must begin a line of the child's log. A line its parent cut at 300 characters is proved through the same check of the
+same suite printed in full in another chain. A FAIL with no rule is UNCATEGORIZED, and a rule whose cause does not hold
+is NOT PROVED; either fails T125, and T124 fails if any A9.4 failure is either. Nothing is suppressed, relabelled or
+bypassed: every original FAIL line is kept verbatim in `backend/a95-nested-evidence-<run>.log` with its rule and the
+result of its re-proof.
+
+**Offline replay.** The rules were replayed against the downloaded logs of both runs of `49306958377` at HEAD
+`77a9380`: 892 lines each, 0 uncategorized, 0 not proved, 0 disagreeing parent lines. Breaking any single branch fact in
+the replay (a path outside the allowlist, an extra table, a changed contract or vocabulary, another HEAD, a changed
+migration, an unknown commit, the CRG facts, the harness directory) leaves lines NOT PROVED, and an injected unknown FAIL
+line is UNCATEGORIZED.
 
 ## Acceptance runs
 
