@@ -2518,6 +2518,12 @@ async function main() {
       liveTables,
       appliedChecksumsMatch: checksumMismatch.length === 0 && appliedChecksums.length === headMigrationDirs.length,
       v1CodingTables: liveTables.filter((t) => /^coding_release/.test(t)).length,
+      referencingPrior: (
+        await prisma.$queryRawUnsafe<{ t: string }[]>(
+          `SELECT DISTINCT c.conrelid::regclass::text AS t FROM pg_constraint c WHERE c.contype = 'f' AND c.confrelid::regclass::text = ANY($1::text[]) AND NOT (c.conrelid::regclass::text = ANY($1::text[])) ORDER BY 1`,
+          [INTENTS, OEVENTS],
+        )
+      ).map((r) => r.t),
     },
     { headNow, atThisHead, cleanAtStart: dirtyAtStart.length === 0 },
   )

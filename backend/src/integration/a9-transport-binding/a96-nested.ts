@@ -38,6 +38,8 @@ export type ProofKind =
   | 'crg-v1'
   | 'crg-patterns'
   | 'merged-package'
+  | 'fk-truncate'
+  | 'owner-clause'
   | 'aggregate'
 export type Rule = { category: Category; proofs: ProofKind[]; pattern: RegExp | null }
 export type NestedEntry = {
@@ -72,16 +74,18 @@ export const PROOF_TEXT: Record<ProofKind, string> = {
   'crg-v1': 'BRANCH: the CRG-01 register still states FINAL v2.0 supersedes v1.0, no v1 table exists and the module holds no v1 term',
   'crg-patterns': "SCOPE: for each of the four bundled A7 patterns CRG-G08 reviews, the live tables it matches among the tables added since the A9.4 merge are only the approved A9.5 and A9.6 tables",
   'merged-package': "BRANCH: the historical package's own register and migration were added on its own branch, which is merged on main and an ancestor of HEAD, and both are byte-identical at HEAD; on this branch they are main's, so a commit adding them is absent by design",
+  'fk-truncate': "SCOPE: TRUNCATE of the A9.5 tables is still refused; where it is refused by PostgreSQL's foreign-key rule (0A000) instead of the A9.5 guard (23001 naming its own table), the only tables holding a foreign key into the A9.5 tables are the approved A9.6 tables",
+  'owner-clause': "SCOPE: every path the line lists is a changed A9.6 allowlist path, and every other clause (the last may be cut) names an earlier owner change that is on main: that owner's directory is byte-identical at HEAD and main and still holds the export the clause names; a line its parents cut inside 'changed: ' is judged on the same facts",
   aggregate: 'AGGREGATE: every nested failure the line names (or, where it names none, every failure below it) is itself categorized and re-proved here',
 }
 
 // One rule per suite and check: '<CATEGORY> <proof>[+<proof>…]': '<ids>'. A check that is not listed here is not a
 // documented branch or scope item of its suite.
 const RULE_SPEC: Record<string, Record<string, string>> = {
-  'A9.5': { 'BRANCH merged-package': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'AGGREGATE aggregate': 'T124 T125', 'HEAD head': 'T127 T128', 'HEAD pr': 'T130' },
+  'A9.5': { 'BRANCH merged-package': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'SCOPE fk-truncate': 'T069', 'AGGREGATE aggregate': 'T124 T125', 'HEAD head': 'T127 T128', 'HEAD pr': 'T130' },
   'A9.4': { 'BRANCH gate': 'T006', 'SCOPE diff': 'T007', 'SCOPE contract': 'T008', 'SCOPE migration+tables': 'T009', 'SCOPE tables': 'T086 T105 T128', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T116 T117 T118 T119 T125', 'HEAD head': 'T122 T123', 'HEAD pr': 'T130' },
   'A9.3': { 'BRANCH gate': 'T004', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'SCOPE tables': 'T097 T113 T114 T115 T116 T117', 'AGGREGATE aggregate': 'T118 T119 T120 T129', 'SCOPE migration': 'T123', 'HEAD head': 'T126 T127', 'HEAD pr': 'T130' },
-  'A9.2': { 'HEAD head': 'T003 T123 T124', 'BRANCH gate': 'T004', 'SCOPE diff': 'T007 T010', 'SCOPE migration+tables': 'T008', 'SCOPE script': 'T009', 'SCOPE route-readers': 'T031', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089', 'SCOPE paths': 'T105', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T117 T118 T119 T127' },
+  'A9.2': { 'HEAD head': 'T003 T123 T124', 'BRANCH gate': 'T004', 'SCOPE diff': 'T007 T010', 'SCOPE migration+tables': 'T008', 'SCOPE script': 'T009', 'SCOPE route-readers': 'T031', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089', 'SCOPE paths': 'T105 T106', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T117 T118 T119 T127' },
   'A9.1': { 'BRANCH gate': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration': 'T008', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089 T098 T099', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T125', 'SCOPE vocab': 'T121', 'HEAD head': 'T122 T124' },
   'A8.10': { 'BRANCH gate': 'T008', 'SCOPE diff': 'T009', 'SCOPE vocab': 'T010', 'SCOPE migration': 'T071', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T111 T112 T113 T114 T124', 'HEAD head': 'T125 T126', 'HEAD head+diff+migration': 'T128' },
   'A8.9': { 'BRANCH gate': 'T001', 'HEAD head': 'T005 T125 T126', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T128', 'SCOPE head+harness-dir': 'T127' },
@@ -102,11 +106,14 @@ const RULE_SPEC: Record<string, Record<string, string>> = {
   'A7.3': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T119 T120', 'HEAD head': 'T130' },
   'A7.2': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T119 T120', 'HEAD head': 'T130' },
   'A7.1': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T102', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T120', 'HEAD head': 'T130' },
-  'A6.10': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE vocab': 'T007', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T120', 'HEAD head': 'T130' },
-  'A6.9': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T099', 'AGGREGATE aggregate': 'T111 T112 T113 T119 T120', 'HEAD head': 'T130' },
-  'A6.8': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T119 T120', 'HEAD head': 'T130' },
-  'A6.7': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE models': 'T105', 'SCOPE dirs': 'T107', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T118 T120', 'HEAD head': 'T130' },
-  'A6.6': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE migration': 'T006 T009', 'SCOPE diff': 'T010', 'SCOPE tables': 'T081', 'HEAD head': 'T120' },
+  'A6.10': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE vocab': 'T007', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T120', 'HEAD head': 'T130' },
+  'A6.9': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T099', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T119 T120', 'HEAD head': 'T130' },
+  'A6.8': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T113 T119 T120', 'HEAD head': 'T130' },
+  'A6.7': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE models': 'T105', 'SCOPE dirs': 'T107', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T118 T120', 'HEAD head': 'T130' },
+  'A6.6': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE migration': 'T006 T009', 'SCOPE diff': 'T010', 'SCOPE tables': 'T081', 'AGGREGATE aggregate': 'T111', 'HEAD head': 'T120' },
+  // A6.5 is nested by A6.6 T111, which documents T001, T004, T009, T010 and T120 itself; T081 fails first on A9.6, whose
+  // two tables are the first to match its 'transport' pattern. Every A6.5 FAIL line is re-proved here all the same.
+  'A6.5': { 'BRANCH gate': 'T001', 'SCOPE migration+tables': 'T004', 'SCOPE owner-clause': 'T009', 'SCOPE diff': 'T010', 'SCOPE tables': 'T081', 'HEAD head': 'T120' },
   'CRG-01B': { 'SCOPE harness-dir': 'B-G06', 'AGGREGATE aggregate': 'CRG-123 CRG-124 CRG-125', 'HEAD head+migration': 'CRG-127', 'BRANCH gate': 'CRGB-G01', 'SCOPE diff': 'CRGB-G05' },
   'CRG-01': { 'BRANCH crg-v1': 'CRG-001', 'BRANCH gate': 'CRG-002', 'SCOPE diff': 'CRG-003', 'HEAD head': 'CRG-121', 'AGGREGATE aggregate': 'CRG-123 CRG-124 CRG-125', 'HEAD head+diff+migration': 'CRG-127', 'SCOPE crg-patterns': 'CRG-G08' },
 }
@@ -118,12 +125,14 @@ const PATTERN_SPEC: Record<string, string> = {
   'A9.4 T128': 'outbox|queue|job|message|transmission|retry|dispatch',
   'A9.3 T097': 'outbox|queue|job|message|transmission',
   'A9.2 T105': 'outbox|enqueue',
+  'A9.2 T106': 'worker|cron|\\bqueue\\b|setInterval|transport(?!Authorized|_GATE_NOT_ESTABLISHED)',
   'A7.1 T102': 'revenue|remittance|payment|receivable|adjudicat|denial|settlement|posting|ledger|outbox|queue|transmission|acknowledg',
   'A6.9 T099': 'correction|successor|supersed|resubmi|outbox|queue|job|transmission|acknowledg|remittance',
   'A6.8 T109': 'outbox|queue|job|transmission|acknowledg|remittance|successor|supersed|correction',
   'A6.7 T107': 'lifecycle|transport|outbox|remittance|dhpo|eclaimlink|adapter',
   'A6.7 T109': 'outbox|queue|job|transmission|acknowledg|remittance|submission_event',
   'A6.6 T081': 'payload|submission|canonical|evidence_package|transport|outbox',
+  'A6.5 T081': 'submission|evidence_package|claim_snapshot|claim_payload|transport',
 }
 
 export const RULES: Record<string, Record<string, Rule>> = (() => {
@@ -150,7 +159,7 @@ export const RULES: Record<string, Record<string, Rule>> = (() => {
 export const CHILD: Record<string, string> = {
   'A9.5': 'A9.4', 'A9.4': 'A9.3', 'A9.3': 'A9.2', 'A9.2': 'A9.1', 'A9.1': 'A8.10', 'A8.9': 'A8.8', 'A8.8': 'A8.7', 'A8.7': 'A8.6', 'A8.6': 'A8.5', 'A8.5': 'A8.3', 'A8.3': 'A8.2',
   'A8.2': 'A8.1', 'A8.1': 'A7.10', 'A7.10': 'A7.9', 'A7.9': 'A7.8', 'A7.8': 'A7.7', 'A7.7': 'A7.6', 'A7.6': 'A7.5', 'A7.5': 'A7.4', 'A7.4': 'A7.3', 'A7.3': 'A7.2',
-  'A7.2': 'A7.1', 'A7.1': 'A6.10', 'A6.10': 'A6.9', 'A6.9': 'A6.8', 'A6.8': 'A6.7', 'A6.7': 'A6.6', 'CRG-01': 'A8.3',
+  'A7.2': 'A7.1', 'A7.1': 'A6.10', 'A6.10': 'A6.9', 'A6.9': 'A6.8', 'A6.8': 'A6.7', 'A6.7': 'A6.6', 'A6.6': 'A6.5', 'CRG-01': 'A8.3',
 }
 
 const LINE = /^\[([^\]]+)\]((?: +(?:nested: )?\[[^\]]+\])*) +(T\d{3}|[A-Z]+-[A-Z0-9-]*\d) (.*)$/
@@ -210,6 +219,10 @@ export type NestedFacts = {
   crgV1Ok: boolean
   crgPatternsOk: boolean
   mergedPackageOk: (tag: string) => boolean
+  // Tables (other than the A9.5 tables themselves) holding a foreign key into an A9.5 table, read from the live catalog.
+  referencingPrior: string[]
+  // An earlier owner's directory is byte-identical at HEAD and main and its file still holds the named export.
+  ownerOnMain: (dir: string, file: string, exportName: string) => boolean
 }
 
 const listAfter = (text: string, label: RegExp) => ((text.match(label) ?? ['', ''])[1] ?? '').split(/[,;] /).map((s) => s.trim().replace(/[,;.]$/, '')).filter(Boolean)
@@ -299,6 +312,22 @@ export function createProver(all: NestedEntry[], f: NestedFacts) {
         return f.crgPatternsOk
       case 'merged-package':
         return f.mergedPackageOk(e.full[e.full.length - 1])
+      case 'fk-truncate': {
+        const parts = (d.match(/\(([^()]*)\)?\s*$/)?.[1] ?? '').split(' | ').map((x) => x.trim()).filter(Boolean)
+        const byGuard = (x: string) => /^23001 claims_exchange_outbox_/.test(x)
+        const byForeignKey = (x: string) => /^0A000 cannot truncate a table referenced/.test(x)
+        return /^TRUNCATE of the events/.test(d) && parts.length === 3 && parts.every((x) => byGuard(x) || byForeignKey(x)) && parts.some(byForeignKey) &&
+          f.referencingPrior.length > 0 && f.referencingPrior.every((t) => f.ownTables.includes(t))
+      }
+      case 'owner-clause': {
+        // Judged on what the line shows, like 'diff': a line its parents cut inside 'changed: ' shows no path, and its
+        // last clause may be cut. Every owner clause this rule knows must hold on this branch whatever the line shows.
+        const [first, ...clauses] = d.split('; ')
+        const paths = listAfter(first, /^changed: (.*)$/)
+        const pathsOk = (d.length < 'changed: '.length && 'changed: '.startsWith(d)) || (paths.length > 0 && pathsInScope(paths, first))
+        const clausesOk = clauses.every((c, i) => OWNER_CLAUSES[c.trim()] !== undefined || (i === clauses.length - 1 && Object.keys(OWNER_CLAUSES).some((k) => k.startsWith(c.trim()))))
+        return f.outOfScope.length === 0 && pathsOk && clausesOk && Object.values(OWNER_CLAUSES).every((o) => f.ownerOnMain(o.dir, o.file, o.exportName))
+      }
       case 'aggregate':
         return aggregate(e)
     }
@@ -424,7 +453,7 @@ export type BranchConstants = {
   routeServiceConsumers: string[]
   crgBundledHarnesses: string[]
 }
-export type DatabaseFacts = { liveTables: string[]; appliedChecksumsMatch: boolean; v1CodingTables: number }
+export type DatabaseFacts = { liveTables: string[]; appliedChecksumsMatch: boolean; v1CodingTables: number; referencingPrior: string[] }
 export type RunFacts = { headNow: string; atThisHead: boolean; cleanAtStart: boolean }
 
 export function branchFactsOf(io: GitIo, k: BranchConstants, db: DatabaseFacts, runFacts: RunFacts): NestedFacts & { checks: Record<string, boolean> } {
@@ -587,8 +616,16 @@ export function branchFactsOf(io: GitIo, k: BranchConstants, db: DatabaseFacts, 
     crgV1Ok,
     crgPatternsOk,
     mergedPackageOk,
-    checks: { migrationsAdditive, modelsAdditive, contractOk, vocabOk, packageOk, routeReadersOk, priorOwnersSame, harnessDirOk, crgV1Ok, crgPatternsOk, a95Merged: mergedPackageOk('A9.5'), offMainIsOwn: sameList(offMainTables, k.ownTables) },
+    referencingPrior: db.referencingPrior,
+    ownerOnMain: (dir: string, file: string, exportName: string) =>
+      gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${dir}`]) && new RegExp(`export (async )?function ${exportName}\\b`).test(show('HEAD', file)),
+    checks: { migrationsAdditive, modelsAdditive, contractOk, vocabOk, packageOk, routeReadersOk, priorOwnersSame, harnessDirOk, crgV1Ok, crgPatternsOk, a95Merged: mergedPackageOk('A9.5'), offMainIsOwn: sameList(offMainTables, k.ownTables), referencingPriorIsOwn: db.referencingPrior.length > 0 && db.referencingPrior.every((t) => k.ownTables.includes(t)) },
   }
+}
+
+// An earlier owner change a nested line names as missing from this branch's diff: on this branch it is on main.
+const OWNER_CLAUSES: Record<string, { dir: string; file: string; exportName: string }> = {
+  'the A6.4 owner change is not exactly the composer export': { dir: 'backend/src/modules/claim-draft', file: 'backend/src/modules/claim-draft/claim-draft.service.ts', exportName: 'composeCurrentDraft' },
 }
 
 // The historical branch whose pull request a 'pr' rule names, by suite.
