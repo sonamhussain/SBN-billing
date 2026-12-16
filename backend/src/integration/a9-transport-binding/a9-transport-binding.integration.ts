@@ -130,6 +130,8 @@ const A95_MIGRATION_DIR = 'backend/prisma/migrations/20261213090000_a9_5_claims_
 // Implementation choice 1 — the administrator's provisioning and verification of the transport writer login.
 const PROVISION_SCRIPT = 'backend/src/scripts/provision-claims-transport-writer.ts'
 const PROVISION_COMMAND = 'node --env-file=.env src/scripts/provision-claims-transport-writer.ts'
+// Register decision 8: the CI provisioning change travels in this branch, confined to this one workflow file.
+const CI_WORKFLOW = '.github/workflows/regression.yml'
 const MIGRATION_NAME = '20261215090000_a9_6_claims_exchange_transport'
 const MIGRATION_DIR = `backend/prisma/migrations/${MIGRATION_NAME}`
 const MIGRATION_FILE = `${MIGRATION_DIR}/migration.sql`
@@ -990,7 +992,7 @@ async function main() {
   )
   const modulesAt = (ref: string) => gitArgs(['ls-tree', '-d', '--name-only', '--full-tree', ref, 'backend/src/modules/']).split(/\r?\n/).filter(Boolean)
   const newModules = modulesAt('HEAD').filter((m) => !modulesAt('origin/main').includes(m))
-  const ownPath = (p: string) => MODULE_FILES.includes(p) || p.startsWith(`${HARNESS_DIR}/`) || p === MIGRATION_FILE || EXTENSION_POINTS.includes(p) || p === REGISTER_DOC || p === PROVISION_SCRIPT
+  const ownPath = (p: string) => MODULE_FILES.includes(p) || p.startsWith(`${HARNESS_DIR}/`) || p === MIGRATION_FILE || EXTENSION_POINTS.includes(p) || p === REGISTER_DOC || p === PROVISION_SCRIPT || p === CI_WORKFLOW
   const outOfScope = changedPaths.filter((p) => !ownPath(p))
   const laterPaths = changedPaths.filter((p) => p !== REGISTER_DOC).filter((p) => /worker|scheduler|inbound|acknowledg|remittance|payment|retry|reconcil|a9-7|a9-8|a9-9/i.test(p))
   const routesDeclared = [...routeCode.matchAll(/\.(get|post|put|patch|delete)\(\s*'([^']+)'/g)].map((m) => `${m[1].toUpperCase()} ${m[2]}`)
@@ -1033,6 +1035,15 @@ async function main() {
   const unitAppended = pkgHead.scripts?.['test:unit'] === `${pkgMain.scripts?.['test:unit']} ${UNIT_TESTS.map((f) => f.replace('backend/', '')).join(' ')}`
   const appAdded = added('backend/src/app.ts').filter((l) => l.trim() !== '' && !l.trim().startsWith('//'))
   const prSuite = committedText('tools/regression/pr-suite.txt').trim()
+  // The workflow change (register decision 8) is exactly the provisioning list: the three A9.5 PROVISION lines leave,
+  // and every line that arrives is a comment or a PROVISIONS line naming both writer scripts.
+  const workflowRemoved = removed(CI_WORKFLOW).filter((l) => l.trim() !== '')
+  const workflowAdded = added(CI_WORKFLOW).filter((l) => l.trim() !== '')
+  const workflowChangeOk =
+    !changedPaths.includes(CI_WORKFLOW) ||
+    (workflowRemoved.length === 3 && workflowRemoved.every((l) => /\bPROVISION\b/.test(l)) && workflowAdded.length > 0 &&
+      workflowAdded.every((l) => l.trim().startsWith('#') || /\$PROVISIONS|PROVISIONS=/.test(l)) &&
+      workflowAdded.some((l) => l.includes('src/scripts/provision-claims-outbox-writer.ts src/scripts/provision-claims-transport-writer.ts')))
   const moduleNow = committedFiles(MODULE_DIR)
   check(
     'T010',
@@ -1040,9 +1051,9 @@ async function main() {
     same(newModules, [MODULE_DIR]) && laterPaths.length === 0 && same(routesDeclared, ['POST /:intentId/synthetic-attempts', 'POST /:attemptId/synthetic-invocations', 'GET /:attemptId']) && laterImports.length === 0 &&
       !/setInterval|setTimeout\([^)]*,\s*\d{4,}|new Worker|\bfetch\(/.test(moduleProduction.code) && changedPaths.length > 0 && outOfScope.length === 0 && sameSet(moduleNow, MODULE_FILES) && purelyAdditive.length === 0 &&
       replayChangeOk && same(scriptsAdded, [SCRIPT]) && pkgHead.scripts?.[SCRIPT] === SCRIPT_COMMAND && same(scriptsChanged, ['test:unit']) && unitAppended && pkgRest(pkgHead) === pkgRest(pkgMain) &&
-      appAdded.length === 3 && appAdded.every((l) => /claims-exchange-transport\/transport\.route\.ts|transportIntentRouter|transportAttemptRouter/.test(l)) && removed('backend/src/app.ts').length === 0 && prSuite === SCRIPT,
+      appAdded.length === 3 && appAdded.every((l) => /claims-exchange-transport\/transport\.route\.ts|transportIntentRouter|transportAttemptRouter/.test(l)) && removed('backend/src/app.ts').length === 0 && prSuite === SCRIPT && workflowChangeOk,
     outOfScope.length === 0
-      ? `the only new module is ${newModules.join(', ') || 'NONE'} (${moduleNow.length} files); its route declares exactly ${routesDeclared.join(', ')}; no worker, scheduler, retry, ACK, inbox, remittance or payment path or import; ${changedPaths.length} changed path(s), all on the allowlist (module, harness, migration, register, writer provisioning script and additive extension points); nothing removed except the one replay filter line it extends${inlineInsertions.length ? ` (one-line lists extended in place: ${inlineInsertions.join('; ')})` : ''}${purelyAdditive.length ? ` — LINES REMOVED IN: ${purelyAdditive.join(', ')}` : ''}${replayChangeOk ? '' : ' — REPLAY FILTER CHANGE NOT AS EXPECTED'}; app.ts gains ${appAdded.length} line(s); scripts added ${scriptsAdded.join(', ') || 'none'}, changed ${scriptsChanged.join(', ') || 'none'}; the PR suite is ${prSuite || 'EMPTY'}`
+      ? `the only new module is ${newModules.join(', ') || 'NONE'} (${moduleNow.length} files); its route declares exactly ${routesDeclared.join(', ')}; no worker, scheduler, retry, ACK, inbox, remittance or payment path or import; ${changedPaths.length} changed path(s), all on the allowlist (module, harness, migration, register, writer provisioning script and additive extension points); nothing removed except the one replay filter line it extends${inlineInsertions.length ? ` (one-line lists extended in place: ${inlineInsertions.join('; ')})` : ''}${purelyAdditive.length ? ` — LINES REMOVED IN: ${purelyAdditive.join(', ')}` : ''}${replayChangeOk ? '' : ' — REPLAY FILTER CHANGE NOT AS EXPECTED'}; app.ts gains ${appAdded.length} line(s); scripts added ${scriptsAdded.join(', ') || 'none'}, changed ${scriptsChanged.join(', ') || 'none'}; the PR suite is ${prSuite || 'EMPTY'}; the CI workflow ${changedPaths.includes(CI_WORKFLOW) ? (workflowChangeOk ? `changes only its writer provisioning list (${workflowRemoved.length} lines out, ${workflowAdded.length} in)` : 'CHANGES MORE THAN THE WRITER PROVISIONING LIST') : 'is unchanged'}`
       : `outside the allowlist: ${outOfScope.join(', ').slice(0, 300)}`,
   )
 

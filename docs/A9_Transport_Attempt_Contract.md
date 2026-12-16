@@ -205,6 +205,14 @@ These were stated in Decision Note v1, section 3. The 2026-12-15 review did not 
    | Audit action | `claims_exchange_transport.recorded`, one per accepted event, with metadata only |
    | Error codes | `CLAIMS_TRANSPORT_NOT_ELIGIBLE` (409, with a `reason` naming the failed check), `CLAIMS_TRANSPORT_PREDECESSOR_MISMATCH`, `CLAIMS_TRANSPORT_TRANSITION_REFUSED`, `CLAIMS_TRANSPORT_CONFLICT`, `CLAIMS_TRANSPORT_INTEGRITY` |
    | Permissions | `claimsTransport.prepare`, `claimsTransport.simulate`, `claimsTransport.read`: Admin all three; Viewer read only |
+8. **CI provisioning in this branch (head developer decision, 2026-12-16).** The regression workflow change that
+   provisions and verifies the transport writer travels in this feature branch, not in a separate tooling PR, so the
+   package and its CI support are reviewed together. The change is confined to `.github/workflows/regression.yml`: the
+   single A9.5 `PROVISION=` script becomes a list of the A9.5 outbox writer and the A9.6 transport writer, each run
+   only when the branch under test carries its script, before the migrations (`provision`) and after them (`provision`
+   and `verify --allow-superuser-app-login`). On every branch without the A9.6 script the behaviour is the A9.5
+   behaviour. The writer credential is `CLAIMS_TRANSPORT_DATABASE_URL` in the `SBN_BACKEND_ENV` secret; no value is in
+   the repository. T010 checks that the workflow change is exactly this.
 
 ## Attempt model (from the package, unchanged)
 
