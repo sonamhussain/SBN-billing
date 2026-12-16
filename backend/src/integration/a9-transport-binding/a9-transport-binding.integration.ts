@@ -2659,8 +2659,8 @@ async function main() {
   check(
     'T128',
     'E1–E8 cross-run comparison PASS',
-    state.failed === 0 && verdictRecord.length === 127 && verdictRecord.every((v) => v.endsWith('PASS')) && registerText.includes(verdictSha) && registerText.includes(headNow) && atThisHead,
-    `this run's comparable record is written to backend/${registerLog}: HEAD ${headNow.slice(0, 12)}, tree, contract, the register digest and the verdict vector of T001–T127 (${verdictRecord.filter((v) => v.endsWith('PASS')).length} PASS, SHA-256 ${verdictSha.slice(0, 12)}…); the CI compare job (E1–E8) compares it with the second official run's and requires 0 divergent verdicts`,
+    state.failed === 0 && verdictRecord.length === 126 && same(verdictRecord.map((v) => v.slice(0, 4)), expectedIds(126)) && verdictRecord.every((v) => v.endsWith('PASS')) && registerText.includes(verdictSha) && registerText.includes(headNow) && atThisHead,
+    `this run's comparable record is written to backend/${registerLog}: HEAD ${headNow.slice(0, 12)}, tree, contract, the register digest and the verdict vector of T001–T126, written before T127 verifies that record's own digest (${verdictRecord.filter((v) => v.endsWith('PASS')).length} of ${verdictRecord.length} PASS; T127 ${state.failed === 0 ? 'PASS' : 'see above'}, SHA-256 ${verdictSha.slice(0, 12)}…); the CI compare job (E1–E8) compares it with the second official run's and requires 0 divergent verdicts`,
   )
   const systemHolds = ['EXTERNAL_CONFORMANCE_PENDING', 'RIGHTS_NOT_ESTABLISHED', 'PROFILE_UNUSABLE']
   const boundaryStatements = [
