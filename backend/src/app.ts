@@ -111,6 +111,7 @@ import { exchangeIntentRouter } from './modules/exchange-intent/exchange-intent.
 import { codingValidationRouter } from './modules/coding-validation/coding-validation.route.ts'
 import { dubaiClaimMappingRouter } from './modules/dubai-claim-mapping/map.route.ts'
 import { outboxIntentRouter, outboxSubmissionRouter } from './modules/claims-exchange-outbox/outbox.route.ts'
+import { transportAttemptRouter, transportIntentRouter } from './modules/claims-exchange-transport/transport.route.ts'
 
 export const app = express()
 
@@ -479,6 +480,11 @@ app.use('/api/claim-submissions', dubaiClaimMappingRouter)
 // only: no dispatch, delivery, retry worker, payer or regulator call, and transportAuthorized is always false.
 app.use('/api/claim-submissions', outboxSubmissionRouter)
 app.use('/api/claim-outbox-intents', outboxIntentRouter)
+// A9.6 - one synthetic transport attempt per STAGED_SYNTHETIC outbox intent (A9-TRANSPORT-ATTEMPT-1): prepare it, invoke
+// the deterministic in-process synthetic port once (BEGIN committed first), and read the attempt and its events. No
+// network, endpoint, credential, external transaction id, acknowledgement, retry or worker; transportAuthorized is false.
+app.use('/api/claim-outbox-intents', transportIntentRouter)
+app.use('/api/claim-transport-attempts', transportAttemptRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)

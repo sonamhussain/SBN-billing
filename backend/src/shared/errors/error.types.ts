@@ -304,6 +304,14 @@ export const apiErrorCodes = [
   'CLAIMS_EXCHANGE_OUTBOX_PREDECESSOR_MISMATCH',
   'CLAIMS_EXCHANGE_OUTBOX_CONFLICT',
   'CLAIMS_EXCHANGE_OUTBOX_INTEGRITY',
+  // A9.6 (A9-TRANSPORT-ATTEMPT-1): a current owner fact does not allow the attempt step (409 with a reason naming the
+  // failed check); the named prior event is not the attempt's latest; the step is not a legal next step; the request
+  // could not be recorded safely; or source, scope or history integrity does not hold. Nothing was recorded or invoked.
+  'CLAIMS_TRANSPORT_NOT_ELIGIBLE',
+  'CLAIMS_TRANSPORT_PREDECESSOR_MISMATCH',
+  'CLAIMS_TRANSPORT_TRANSITION_REFUSED',
+  'CLAIMS_TRANSPORT_CONFLICT',
+  'CLAIMS_TRANSPORT_INTEGRITY',
 ] as const
 
 export type ApiErrorCode = (typeof apiErrorCodes)[number]
