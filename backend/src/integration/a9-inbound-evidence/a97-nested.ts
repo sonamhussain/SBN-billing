@@ -356,7 +356,9 @@ export function createProver(all: NestedEntry[], f: NestedFacts) {
     const own = e.full[e.full.length - 1]
     const listed = d.match(/^(?:not a documented branch-only item of its level|cause not re-proved on this branch): (.*)$/)
     if (listed) {
-      const items = listed[1].split(', ')
+      // A parent that cut its list (A9.6 T126 keeps 400 characters) may end it on the separator: the last item is then
+      // complete and the trailing comma is the cut, not part of the id.
+      const items = listed[1].replace(/,\s*$/, '').split(', ')
       return items.map((item, i) => {
         const [key, id = ''] = item.split(' ')
         return { key, tag: key.split('>').pop() ?? key, id, last: i === items.length - 1 }
