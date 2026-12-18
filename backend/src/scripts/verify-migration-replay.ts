@@ -650,9 +650,10 @@ async function main() {
     // and the A6.9 correction link table are owned and verified by their own blocks below, so they are set
     // aside here. So are the two A9.1 claims-exchange profile tables, which are configuration, not claim records.
     // So are the two A9.5 claims-exchange outbox tables, owned and verified by their own block below.
+    // So are the two A9.6 claims-exchange transport tables, owned and verified by their own block below.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table)),
       ),
     ].sort()
     check(
@@ -2027,6 +2028,111 @@ async function main() {
       'the A9.5 tables are exactly claims_exchange_outbox_events and claims_exchange_outbox_intents after a clean replay',
       JSON.stringify(a95Created) === JSON.stringify(['claims_exchange_outbox_events', 'claims_exchange_outbox_intents']) && JSON.stringify(outboxTables) === JSON.stringify(a95Created),
       outboxTables.join(', '),
+    )
+
+    // A9.6 — two append-only claims-exchange transport tables: one immutable synthetic attempt per A9.5 outbox intent and
+    // its numbered events. CHECKs hold the contract, the synthetic route only, the digest shapes, the prepared bytes equal
+    // to the frozen payload with a positive length, the NULL mapping columns (change 2.1), the two CRG statuses, the exact
+    // event shapes and the fixture fields; UNIQUE indexes hold one attempt per intent, the composite attempt scope, one
+    // event per sequence, one successor per predecessor, one CREATE_ATTEMPT and one BEGIN_INVOCATION per attempt; insert
+    // guards hold database time, the intent identity, the frozen bytes, the release, the lineage, the acting membership
+    // and its permission, the transition table and the two-transaction rule around BEGIN; a deferred constraint trigger
+    // refuses an attempt committed without its CREATE_ATTEMPT; a write-boundary trigger sorts first on both tables; both
+    // are append-only and cannot be truncated; every key is ON DELETE RESTRICT.
+    for (const trigger of [
+      'claims_exchange_transport_attempts_0_write_boundary_trg',
+      'claims_exchange_transport_attempts_insert_guard_trg',
+      'claims_exchange_transport_attempts_created_trg',
+      'claims_exchange_transport_attempts_append_only_trg',
+      'claims_exchange_transport_attempts_no_truncate_trg',
+      'claims_exchange_transport_events_0_write_boundary_trg',
+      'claims_exchange_transport_events_insert_guard_trg',
+      'claims_exchange_transport_events_append_only_trg',
+      'claims_exchange_transport_events_no_truncate_trg',
+    ]) {
+      check(`${trigger} is present after a clean replay`, replay.triggers.some((line) => line.endsWith(`:${trigger}`)))
+    }
+    for (const name of [
+      'claims_exchange_transport_attempts_pkey',
+      'claims_exchange_transport_attempts_contract_check',
+      'claims_exchange_transport_attempts_route_check',
+      'claims_exchange_transport_attempts_digest_check',
+      'claims_exchange_transport_attempts_prepared_bytes_check',
+      'claims_exchange_transport_attempts_mapping_null_check',
+      'claims_exchange_transport_attempts_crg_status_check',
+      'claims_exchange_transport_attempts_organization_id_fkey',
+      'claims_exchange_transport_attempts_facility_id_fkey',
+      'claims_exchange_transport_attempts_intent_scope_fkey',
+      'claims_exchange_transport_attempts_claim_id_fkey',
+      'claims_exchange_transport_attempts_submission_id_fkey',
+      'claims_exchange_transport_attempts_profile_version_id_fkey',
+      'claims_exchange_transport_attempts_release_event_id_fkey',
+      'claims_exchange_transport_attempts_recorded_by_user_id_fkey',
+      'claims_exchange_transport_attempts_recorded_by_membership__fkey',
+      'claims_exchange_transport_events_pkey',
+      'claims_exchange_transport_events_contract_check',
+      'claims_exchange_transport_events_shape_check',
+      'claims_exchange_transport_events_fixture_check',
+      'claims_exchange_transport_events_attempt_scope_fkey',
+      'claims_exchange_transport_events_prior_event_id_fkey',
+      'claims_exchange_transport_events_actor_user_id_fkey',
+      'claims_exchange_transport_events_actor_membership_id_fkey',
+    ]) {
+      const line = replay.constraints.find((candidate) => candidate.includes(`:${name}:`)) ?? ''
+      check(`${name} is present after a clean replay`, line !== '' && (!name.endsWith('_fkey') || line.includes('ON DELETE RESTRICT')), line.slice(0, 160))
+    }
+    const transportContracts = replay.constraints.filter((line) => /claims_exchange_transport_(attempts|events)_contract_check/.test(line))
+    const transportRoute = replay.constraints.find((line) => line.includes('claims_exchange_transport_attempts_route_check')) ?? ''
+    const transportMapping = replay.constraints.find((line) => line.includes('claims_exchange_transport_attempts_mapping_null_check')) ?? ''
+    const transportShape = replay.constraints.find((line) => line.includes('claims_exchange_transport_events_shape_check')) ?? ''
+    const transportFixture = replay.constraints.find((line) => line.includes('claims_exchange_transport_events_fixture_check')) ?? ''
+    check(
+      'the A9.6 CHECKs pin A9-TRANSPORT-ATTEMPT-1, the synthetic route only, NULL mapping columns, the five events with their reasons and the four synthetic fixtures, with no send, transmit, dispatch, deliver, retry, acknowledge or live code, after a clean replay',
+      transportContracts.length === 2 && transportContracts.every((line) => line.includes("'A9-TRANSPORT-ATTEMPT-1'")) &&
+        ['CONTROLLED_SYNTHETIC', 'SYNTHETIC'].every((code) => transportRoute.includes(`'${code}'`)) &&
+        !['DUBAI_DHPO_ECLAIMLINK', 'SANDBOX', 'PRODUCTION'].some((code) => transportRoute.includes(`'${code}'`)) &&
+        /mapping_contract IS NULL/i.test(transportMapping) && /mapping_digest IS NULL/i.test(transportMapping) &&
+        ['CREATE_ATTEMPT', 'BEGIN_INVOCATION', 'RECORD_SYNTHETIC_OBSERVATION', 'ABANDON_BEFORE_START', 'REFER_TO_A9_8', 'REQUEST_WITHDRAWN', 'OWNER_STATE_CHANGED', 'GOVERNANCE_DIRECTION', 'SYNTHETIC_TIMEOUT', 'CORRELATION_MISMATCH', 'OUTCOME_NOT_RECORDED'].every((code) => transportShape.includes(`'${code}'`)) &&
+        ['SYN-OBSERVED-1', 'SYN-TIMEOUT-1', 'SYN-WRONG-CORRELATION-1', 'SYN-ABORT-AFTER-BEGIN-1'].every((code) => transportFixture.includes(`'${code}'`)) &&
+        !/'(SEND\w*|TRANSMIT\w*|DISPATCH\w*|DELIVER\w*|RETRY\w*|ACKNOWLEDGE\w*|SUBMIT\w*|LIVE\w*)'/.test(`${transportRoute} ${transportShape} ${transportFixture}`),
+      `${transportRoute.slice(0, 120)} | ${transportShape.slice(0, 160)}`,
+    )
+    check(
+      'one attempt per intent, the composite attempt scope, one event per (attempt, sequence), one successor per predecessor, one CREATE_ATTEMPT and one BEGIN_INVOCATION per attempt are unique after a clean replay',
+      replay.indexes.some((line) => line.startsWith('claims_exchange_transport_attempts_outbox_intent_id_key:') && /UNIQUE/i.test(line) && /\(outbox_intent_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_transport_attempts_scope_key:') && /UNIQUE/i.test(line) && /\(id, organization_id, facility_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_transport_events_attempt_id_sequence_key:') && /UNIQUE/i.test(line) && /\(attempt_id, sequence\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_transport_events_prior_event_id_key:') && /UNIQUE/i.test(line) && /prior_event_id IS NOT NULL/i.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_transport_events_one_create_key:') && /UNIQUE/i.test(line) && /CREATE_ATTEMPT/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_transport_events_one_begin_key:') && /UNIQUE/i.test(line) && /BEGIN_INVOCATION/.test(line)),
+    )
+    const transportExpected: Record<string, string[]> = {
+      claims_exchange_transport_attempts: [
+        'id', 'organization_id', 'facility_id', 'outbox_intent_id', 'claim_id', 'submission_id', 'route_type', 'environment', 'profile_version_id',
+        'profile_fingerprint_sha256', 'payload_sha256', 'manifest_sha256', 'package_seal_sha256', 'prepared_bytes_sha256', 'prepared_bytes_length',
+        'release_event_id', 'correction_lineage_digest', 'crg_coding_status', 'mapping_contract', 'mapping_digest', 'recorded_by_user_id',
+        'recorded_by_membership_id', 'contract_version', 'recorded_at',
+      ],
+      claims_exchange_transport_events: [
+        'id', 'attempt_id', 'organization_id', 'facility_id', 'sequence', 'event_code', 'reason_code', 'prior_event_id', 'synthetic_fixture_id',
+        'observed_sha256', 'actor_user_id', 'actor_membership_id', 'contract_version', 'recorded_at',
+      ],
+    }
+    for (const [table, expected] of Object.entries(transportExpected)) {
+      const actual = replay.columns.filter((line) => line.startsWith(`${table}.`)).map((line) => line.slice(table.length + 1).split(':')[0])
+      check(
+        `${table} carries exactly its ${expected.length} A9.6 columns, with no status, state, current, payload-byte, endpoint, credential, external transaction or acknowledgement column, after a clean replay`,
+        actual.length === expected.length && actual.every((column) => expected.includes(column)),
+        actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
+      )
+    }
+    // The tables the A9.6 migration itself creates, read from its committed file, and each must exist after the replay.
+    const a96Created = [...readFileSync(new URL('../../prisma/migrations/20261215090000_a9_6_claims_exchange_transport/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
+    const transportTables = a96Created.filter((table) => replayedTables.has(table))
+    check(
+      'the A9.6 tables are exactly claims_exchange_transport_attempts and claims_exchange_transport_events after a clean replay',
+      JSON.stringify(a96Created) === JSON.stringify(['claims_exchange_transport_attempts', 'claims_exchange_transport_events']) && JSON.stringify(transportTables) === JSON.stringify(a96Created),
+      transportTables.join(', '),
     )
     // CRG-01 FINAL Checkpoint A — five append-only CRG-owned tables beside the reused A3 reference-dataset model:
     // the code-system identity of a dataset, numbered rights decisions, one complete import per edition, its immutable

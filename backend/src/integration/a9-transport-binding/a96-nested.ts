@@ -1,0 +1,687 @@
+// A9.6 — the nested regression evidence (T125, T126; implementation choice 4).
+//
+// A9.6 invokes A9.5, which nests A9.4 -> A9.3 -> A9.2 -> A9.1 -> A8.10, and A8.10 runs two chains: A8.9 -> A8.8 -> … ->
+// A8.1 -> A7.10 -> … -> A7.1 -> A6.10 -> … -> A6.6, and CRG-01B -> (CRG-01 -> A8.3 -> …) and (A8.5 -> A8.3 -> …). Every
+// suite asserts facts about its own branch, written before A9.6 existed. On this branch many of them FAIL for a reason
+// that is a property of the branch and not of their owner: another branch name or HEAD, a path outside their allowlist,
+// the one approved A9.6 migration, the two approved A9.6 tables, the A9.6 module, its contract literal and vocabulary, and
+// (for the suites written before A9.5 was merged) the approved A9.5 migration and tables now on main. Each such failure
+// propagates upward as a failure of every suite that nests it.
+//
+// This module is A9.5's own (a95-nested.ts, unchanged) with A9.5 placed as the top level: its rules, its written
+// branch-only checks and A9.6's own facts. It reads every original FAIL line of every level, verbatim, places each in the
+// written rule of its own suite and check (RULES below), and re-proves the cause the rule names against THIS branch, from
+// the facts the harness computes itself (NestedFacts). A line whose suite and check have no rule is UNCATEGORIZED, and a
+// categorized line whose cause cannot be re-proved is UNPROVED; either fails T126. Nothing is removed, renamed or marked
+// as passing: the FAIL lines stay FAIL in the evidence log, each with its category and the result of its re-proof.
+//
+// Pure: no database, no git, no network. The harness supplies the facts; an offline replay of a downloaded run can
+// supply the same facts from the same commit.
+
+export type Category = 'BRANCH' | 'HEAD' | 'SCOPE' | 'AGGREGATE'
+export type ProofKind =
+  | 'gate'
+  | 'head'
+  | 'pr'
+  | 'diff'
+  | 'paths'
+  | 'migration'
+  | 'tables'
+  | 'dirs'
+  | 'models'
+  | 'contract'
+  | 'vocab'
+  | 'script'
+  | 'route-readers'
+  | 'new-module'
+  | 'harness-dir'
+  | 'crg-v1'
+  | 'crg-patterns'
+  | 'merged-package'
+  | 'fk-truncate'
+  | 'owner-clause'
+  | 'aggregate'
+export type Rule = { category: Category; proofs: ProofKind[]; pattern: RegExp | null }
+export type NestedEntry = {
+  line: string
+  outer: string
+  tags: string[]
+  full: string[]
+  id: string
+  detail: string
+  // The parent cut the line before its verdict (each parent keeps 300 characters of a nested line).
+  cut: boolean
+  rule: Rule | null
+}
+
+// What each proof kind re-proves on this branch (written into the evidence log).
+export const PROOF_TEXT: Record<ProofKind, string> = {
+  gate: "BRANCH: the line names this branch (or a cut prefix of it) and every commit it names is an ancestor of HEAD; the historical start gate names another package's branch",
+  head: 'HEAD: this run is at the exact pushed HEAD from start to end on a tree clean at the start; every HEAD or tracking value the line names is this branch\'s, and a stated FAIL count equals the FAIL lines of its level',
+  pr: "HEAD: the historical package's pull request was merged (its merge is on main and an ancestor of HEAD); a lookup for its branch finds no open pull request, or the API did not answer, and nothing is claimed",
+  diff: 'SCOPE: every path the line lists is a changed path of this branch (the last may be cut), and every changed path is on the A9.6 allowlist (T007)',
+  paths: 'SCOPE: the changed paths matching the check\'s own pattern exist and are all A9.6 allowlist paths',
+  migration: "SCOPE: the migrations are exactly main's plus the one approved A9.6 migration, main's files are byte-identical at HEAD and every applied checksum equals its committed file (T007, T008); a migration the line names is main's or A9.6's",
+  tables: "SCOPE: the only tables outside main's migrations are the two approved A9.6 tables (T007); a table the line names is an approved A9.6 table or one of the two approved A9.5 tables now on main (merged as aa8aed8); the check's own table pattern, where it has one, matches among the tables added since the A9.4 merge only those four",
+  dirs: "SCOPE: the module directories matching the check's own pattern differ from main's by exactly the A9.6 module directory",
+  models: 'SCOPE: schema.prisma differs from main by exactly the two A9.6 models, added, plus their back-relation fields, with nothing removed',
+  contract: "SCOPE: every contract and version literal of main is unchanged at HEAD, and the only one added is A9.6's TRANSPORT_CONTRACT = 'A9-TRANSPORT-ATTEMPT-1'",
+  vocab: "SCOPE: every contract literal, error code, permission and audit action of main is unchanged; the only additions are A9.6's own (three permissions, five error codes and one audit action); app.ts gains only A9.6's import and mounts; migrations as for 'migration'",
+  script: "SCOPE: package.json adds exactly A9.6's script and changes only test:unit; the line's own script value is main's",
+  'route-readers': "SCOPE: the A9.2 files are main's, and the production importers of the A9.2 service are exactly the A9.2 route and the approved consumers (A9.3 service, A9.4 and A9.5 owner readers, A9.6 service)",
+  'new-module': "SCOPE: the only new module directory is A9.6's, every changed path is on the A9.6 allowlist and no A9.1–A9.5 owner file changed",
+  'harness-dir': 'SCOPE: every changed integration path is inside the A9.6 harness directory; no earlier suite changed',
+  'crg-v1': 'BRANCH: the CRG-01 register still states FINAL v2.0 supersedes v1.0, no v1 table exists and the module holds no v1 term',
+  'crg-patterns': "SCOPE: for each of the four bundled A7 patterns CRG-G08 reviews, the live tables it matches among the tables added since the A9.4 merge are only the approved A9.5 and A9.6 tables",
+  'merged-package': "BRANCH: the historical package's own register and migration were added on its own branch, which is merged on main and an ancestor of HEAD, and both are byte-identical at HEAD; on this branch they are main's, so a commit adding them is absent by design",
+  'fk-truncate': "SCOPE: TRUNCATE of the A9.5 tables is still refused; where it is refused by PostgreSQL's foreign-key rule (0A000) instead of the A9.5 guard (23001 naming its own table), the only tables holding a foreign key into the A9.5 tables are the approved A9.6 tables",
+  'owner-clause': "SCOPE: every path the line lists is a changed A9.6 allowlist path, and every other clause (the last may be cut) names an earlier owner change that is on main: that owner's directory is byte-identical at HEAD and main and still holds the export the clause names; a line its parents cut inside 'changed: ' is judged on the same facts",
+  aggregate: 'AGGREGATE: every nested failure the line names (or, where it names none, every failure below it) is itself categorized and re-proved here',
+}
+
+// One rule per suite and check: '<CATEGORY> <proof>[+<proof>…]': '<ids>'. A check that is not listed here is not a
+// documented branch or scope item of its suite.
+const RULE_SPEC: Record<string, Record<string, string>> = {
+  'A9.5': { 'BRANCH merged-package': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'SCOPE fk-truncate': 'T069', 'AGGREGATE aggregate': 'T124 T125', 'HEAD head': 'T127 T128', 'HEAD pr': 'T130' },
+  'A9.4': { 'BRANCH gate': 'T006', 'SCOPE diff': 'T007', 'SCOPE contract': 'T008', 'SCOPE migration+tables': 'T009', 'SCOPE tables': 'T086 T105 T128', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T116 T117 T118 T119 T125', 'HEAD head': 'T122 T123', 'HEAD pr': 'T130' },
+  'A9.3': { 'BRANCH gate': 'T004', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'SCOPE tables': 'T097 T113 T114 T115 T116 T117', 'AGGREGATE aggregate': 'T118 T119 T120 T129', 'SCOPE migration': 'T123', 'HEAD head': 'T126 T127', 'HEAD pr': 'T130' },
+  'A9.2': { 'HEAD head': 'T003 T123 T124', 'BRANCH gate': 'T004', 'SCOPE diff': 'T007 T010', 'SCOPE migration+tables': 'T008', 'SCOPE script': 'T009', 'SCOPE route-readers': 'T031', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089', 'SCOPE paths': 'T105 T106', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T117 T118 T119 T127' },
+  'A9.1': { 'BRANCH gate': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration': 'T008', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089 T098 T099', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T125', 'SCOPE vocab': 'T121', 'HEAD head': 'T122 T124' },
+  'A8.10': { 'BRANCH gate': 'T008', 'SCOPE diff': 'T009', 'SCOPE vocab': 'T010', 'SCOPE migration': 'T071', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T111 T112 T113 T114 T124', 'HEAD head': 'T125 T126', 'HEAD head+diff+migration': 'T128' },
+  'A8.9': { 'BRANCH gate': 'T001', 'HEAD head': 'T005 T125 T126', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T128', 'SCOPE head+harness-dir': 'T127' },
+  'A8.8': { 'BRANCH gate': 'T001', 'HEAD head': 'T005 T128 T129', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T118 T119 T120' },
+  'A8.7': { 'BRANCH gate': 'T001', 'HEAD head': 'T004 T128 T129', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T118 T119 T120' },
+  'A8.6': { 'BRANCH gate': 'T001 T003', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T103 T104 T105 T106 T107 T108 T109 T110', 'HEAD head': 'T127 T129' },
+  'A8.5': { 'BRANCH gate': 'T001 T003', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110', 'HEAD head': 'T127 T129' },
+  'A8.3': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T118 T119' },
+  'A8.2': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T118 T119 T120' },
+  'A8.1': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110' },
+  'A7.10': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T122 T123 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T111 T120' },
+  'A7.9': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T118 T119 T120' },
+  'A7.8': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T118 T119 T120' },
+  'A7.7': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T122 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110', 'HEAD head+diff': 'T125' },
+  'A7.6': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T119 T120' },
+  'A7.5': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T118 T119 T120' },
+  'A7.4': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T117 T118 T119 T120' },
+  'A7.3': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T119 T120', 'HEAD head': 'T130' },
+  'A7.2': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T119 T120', 'HEAD head': 'T130' },
+  'A7.1': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T102', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T120', 'HEAD head': 'T130' },
+  'A6.10': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE vocab': 'T007', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T120', 'HEAD head': 'T130' },
+  'A6.9': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T099', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T119 T120', 'HEAD head': 'T130' },
+  'A6.8': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T113 T119 T120', 'HEAD head': 'T130' },
+  'A6.7': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE models': 'T105', 'SCOPE dirs': 'T107', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T118 T120', 'HEAD head': 'T130' },
+  'A6.6': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE migration': 'T006 T009', 'SCOPE diff': 'T010', 'SCOPE tables': 'T081', 'AGGREGATE aggregate': 'T111', 'HEAD head': 'T120' },
+  // A6.5 is nested by A6.6 T111, which documents T001, T004, T009, T010 and T120 itself; T081 fails first on A9.6, whose
+  // two tables are the first to match its 'transport' pattern. Every A6.5 FAIL line is re-proved here all the same.
+  'A6.5': { 'BRANCH gate': 'T001', 'SCOPE migration+tables': 'T004', 'SCOPE owner-clause': 'T009', 'SCOPE diff': 'T010', 'SCOPE tables': 'T081', 'HEAD head': 'T120' },
+  'CRG-01B': { 'SCOPE harness-dir': 'B-G06', 'AGGREGATE aggregate': 'CRG-123 CRG-124 CRG-125', 'HEAD head+migration': 'CRG-127', 'BRANCH gate': 'CRGB-G01', 'SCOPE diff': 'CRGB-G05' },
+  'CRG-01': { 'BRANCH crg-v1': 'CRG-001', 'BRANCH gate': 'CRG-002', 'SCOPE diff': 'CRG-003', 'HEAD head': 'CRG-121', 'AGGREGATE aggregate': 'CRG-123 CRG-124 CRG-125', 'HEAD head+diff+migration': 'CRG-127', 'SCOPE crg-patterns': 'CRG-G08' },
+}
+
+// Each check's own pattern, copied from its committed harness at main (case-insensitive, as the originals are).
+const PATTERN_SPEC: Record<string, string> = {
+  'A9.4 T086': 'outbox|queue|job|message|transmission|retry|dispatch',
+  'A9.4 T105': 'outbox|queue|job|message|transmission|retry|dispatch',
+  'A9.4 T128': 'outbox|queue|job|message|transmission|retry|dispatch',
+  'A9.3 T097': 'outbox|queue|job|message|transmission',
+  'A9.2 T105': 'outbox|enqueue',
+  'A9.2 T106': 'worker|cron|\\bqueue\\b|setInterval|transport(?!Authorized|_GATE_NOT_ESTABLISHED)',
+  'A7.1 T102': 'revenue|remittance|payment|receivable|adjudicat|denial|settlement|posting|ledger|outbox|queue|transmission|acknowledg',
+  'A6.9 T099': 'correction|successor|supersed|resubmi|outbox|queue|job|transmission|acknowledg|remittance',
+  'A6.8 T109': 'outbox|queue|job|transmission|acknowledg|remittance|successor|supersed|correction',
+  'A6.7 T107': 'lifecycle|transport|outbox|remittance|dhpo|eclaimlink|adapter',
+  'A6.7 T109': 'outbox|queue|job|transmission|acknowledg|remittance|submission_event',
+  'A6.6 T081': 'payload|submission|canonical|evidence_package|transport|outbox',
+  'A6.5 T081': 'submission|evidence_package|claim_snapshot|claim_payload|transport',
+}
+
+export const RULES: Record<string, Record<string, Rule>> = (() => {
+  const rules: Record<string, Record<string, Rule>> = {}
+  for (const [tag, spec] of Object.entries(RULE_SPEC)) {
+    rules[tag] = {}
+    for (const [kind, ids] of Object.entries(spec)) {
+      const [category, proofs] = kind.split(' ')
+      for (const id of ids.split(' ')) {
+        if (rules[tag][id]) throw new Error(`a96-nested: ${tag} ${id} has two rules`)
+        const pattern = PATTERN_SPEC[`${tag} ${id}`]
+        rules[tag][id] = { category: category as Category, proofs: proofs.split('+') as ProofKind[], pattern: pattern ? new RegExp(pattern, 'i') : null }
+      }
+    }
+  }
+  for (const key of Object.keys(PATTERN_SPEC)) {
+    const [tag, id] = key.split(' ')
+    if (!rules[tag]?.[id]) throw new Error(`a96-nested: pattern for ${key} has no rule`)
+  }
+  return rules
+})()
+
+// The suite each suite nests directly, for "cause not proven for: <ids>" (ids of the level below).
+export const CHILD: Record<string, string> = {
+  'A9.5': 'A9.4', 'A9.4': 'A9.3', 'A9.3': 'A9.2', 'A9.2': 'A9.1', 'A9.1': 'A8.10', 'A8.9': 'A8.8', 'A8.8': 'A8.7', 'A8.7': 'A8.6', 'A8.6': 'A8.5', 'A8.5': 'A8.3', 'A8.3': 'A8.2',
+  'A8.2': 'A8.1', 'A8.1': 'A7.10', 'A7.10': 'A7.9', 'A7.9': 'A7.8', 'A7.8': 'A7.7', 'A7.7': 'A7.6', 'A7.6': 'A7.5', 'A7.5': 'A7.4', 'A7.4': 'A7.3', 'A7.3': 'A7.2',
+  'A7.2': 'A7.1', 'A7.1': 'A6.10', 'A6.10': 'A6.9', 'A6.9': 'A6.8', 'A6.8': 'A6.7', 'A6.7': 'A6.6', 'A6.6': 'A6.5', 'CRG-01': 'A8.3',
+}
+
+const LINE = /^\[([^\]]+)\]((?: +(?:nested: )?\[[^\]]+\])*) +(T\d{3}|[A-Z]+-[A-Z0-9-]*\d) (.*)$/
+
+// Every FAIL line of the suite `outer` in one log, with its nesting. topOnly keeps the suite's own lines (no nesting).
+// prefix: the suites above `outer` in the chain this log belongs to (A9.5 first), so that every entry carries its full path.
+export function entriesOf(text: string, outer: string, topOnly: boolean, prefix: string[] = []): NestedEntry[] {
+  const entries: NestedEntry[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(LINE)
+    if (!m || m[1] !== outer) continue
+    const tags = [...m[2].matchAll(/\[([^\]]+)\]/g)].map((t) => t[1])
+    if (topOnly && tags.length > 0) continue
+    const rest = m[4]
+    const verdict = rest.match(/ \.{3,} (PASS|FAIL|N\/A)(?: {1,2}- (.*))?$/)
+    if (verdict && verdict[1] !== 'FAIL') continue
+    if (!verdict && tags.length === 0) continue
+    // A nested line the parent cut before its verdict or right after it (every parent keeps 300 characters of a nested
+    // line, and prints only nested FAIL lines). Its detail is lost; it is proved through the same check of the same
+    // suite printed in full in another chain.
+    const cut = verdict === null || (tags.length > 0 && (verdict[2] ?? '').trim() === '')
+    const last = tags.length ? tags[tags.length - 1] : outer
+    entries.push({ line, outer, tags, full: [...prefix, outer, ...tags], id: m[3], detail: verdict?.[2] ?? '', cut, rule: RULES[last]?.[m[3]] ?? null })
+  }
+  return entries
+}
+
+// The A9.6 facts every proof is judged against, all computed by the harness on this branch.
+export type NestedFacts = {
+  branch: string
+  headNow: string
+  atThisHead: boolean
+  cleanAtStart: boolean
+  isAncestor: (sha: string) => boolean
+  mergedOnMain: (branch: string) => boolean
+  changedPaths: string[]
+  outOfScope: string[]
+  ownPath: (path: string) => boolean
+  mainMigrationNames: string[]
+  ownMigrationName: string
+  migrationsAdditive: boolean
+  ownTables: string[]
+  // The approved tables added since the A9.4 merge: A9.5's (now on main) and A9.6's own.
+  knownTables: string[]
+  offMainTables: string[]
+  offMainMatching: (pattern: RegExp) => string[]
+  laterMatching: (pattern: RegExp) => string[]
+  moduleDirsAdded: (pattern: RegExp) => string[]
+  ownModuleDir: string
+  modelsAdditive: boolean
+  contractOk: boolean
+  vocabOk: boolean
+  scriptOk: (detail: string) => boolean
+  routeReadersOk: boolean
+  newModuleOk: (detail: string) => boolean
+  harnessDirOk: boolean
+  crgV1Ok: boolean
+  crgPatternsOk: boolean
+  mergedPackageOk: (tag: string) => boolean
+  // Tables (other than the A9.5 tables themselves) holding a foreign key into an A9.5 table, read from the live catalog.
+  referencingPrior: string[]
+  // An earlier owner's directory is byte-identical at HEAD and main and its file still holds the named export.
+  ownerOnMain: (dir: string, file: string, exportName: string) => boolean
+}
+
+const listAfter = (text: string, label: RegExp) => ((text.match(label) ?? ['', ''])[1] ?? '').split(/[,;] /).map((s) => s.trim().replace(/[,;.]$/, '')).filter(Boolean)
+// Commit ids a line names (a printed log digest, 'SHA-256 <hex>…' or 64 hex, is not a commit).
+const hexTokens = (text: string) => [...text.replace(/SHA-256 [0-9a-f]+…?/g, '').replace(/\b[0-9a-f]{64}\b/g, '').matchAll(/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/g)].map((m) => m[0])
+const keyOf = (e: { full: string[] }) => e.full.join('>')
+const startsWith = (a: string[], b: string[]) => b.length <= a.length && b.every((x, i) => a[i] === x)
+
+export function createProver(all: NestedEntry[], f: NestedFacts) {
+  const memo = new Map<NestedEntry, boolean | 'pending'>()
+  const tracking = `${f.branch}...origin/${f.branch}`
+  // A value the line names about the branch or tracking state, complete or cut at the end of the line.
+  const branchNamed = (d: string) => {
+    const name = d.match(/^branch (\S+?)(?:[;,]|$)/)?.[1] ?? d.match(/ branch (feature\/[\w.-]+)/)?.[1]
+    return name === undefined || name === f.branch || (f.branch.startsWith(name) && d.trimEnd().endsWith(name))
+  }
+  const trackingNamed = (d: string) => {
+    if (!d.includes('## ')) return true
+    const segment = (d.split('## ')[1] ?? '').split(';')[0].trim()
+    return segment === tracking || (tracking.startsWith(segment) && d.trimEnd().endsWith(segment))
+  }
+  const failsAtKey = (e: NestedEntry) => all.filter((x) => keyOf(x) === keyOf(e)).length
+  const tablesNamedOk = (d: string) => {
+    const named = [
+      ...listAfter(d, /(?:EXTRA|unmapped tables): ([^;—]*)/),
+      ...[...d.matchAll(/\bclaims_exchange_(?:outbox|transport)_\w*/g)].map((m) => m[0]),
+    ]
+    return named.every((t, i) => f.knownTables.includes(t) || ((i === named.length - 1 || d.trimEnd().endsWith(t)) && f.knownTables.some((known) => known.startsWith(t))))
+  }
+  const pathsListed = (d: string) => listAfter(d, /^(?:unexpected|changed|outside §9|owner paths changed): (.*)$/)
+  const pathsInScope = (paths: string[], d: string) =>
+    paths.every((p, i) => f.changedPaths.includes(p) || p === 'schema.prisma' || ((i === paths.length - 1 || d.trimEnd().endsWith(p)) && f.changedPaths.some((c) => c.startsWith(p))))
+
+  const one = (e: NestedEntry, kind: ProofKind): boolean => {
+    const d = e.detail
+    switch (kind) {
+      case 'gate':
+        return branchNamed(d) && trackingNamed(d) && hexTokens(d).every((sha) => f.isAncestor(sha))
+      case 'head': {
+        if (!(f.atThisHead && f.cleanAtStart && branchNamed(d) && trackingNamed(d))) return false
+        const shas = hexTokens(d).every((sha) => f.headNow.startsWith(sha) || f.isAncestor(sha))
+        const counted = d.match(/^(\d+) of the 129 checks before this one PASS, (\d+) FAIL/) ?? d.match(/^(\d+)\/129 checks before this one PASS/)
+        const countOk = !counted || 129 - Number(counted[1]) === failsAtKey(e) - 1
+        return shas && countOk
+      }
+      case 'pr': {
+        const branch = Object.entries(PR_BRANCH).find(([tag]) => tag === e.full[e.full.length - 1])?.[1] ?? ''
+        return f.atThisHead && branch !== '' && f.mergedOnMain(branch) && /^PR submission (PENDING|NOT VERIFIED)\b/.test(d) && (!/^PR submission PENDING/.test(d) || d.includes(`from ${branch};`))
+      }
+      case 'diff':
+        return f.outOfScope.length === 0 && pathsInScope(pathsListed(d), d)
+      case 'paths': {
+        const hits = e.rule?.pattern ? f.changedPaths.filter((p) => e.rule?.pattern?.test(p)) : []
+        return hits.length > 0 && hits.every((p) => f.ownPath(p)) && f.outOfScope.length === 0
+      }
+      case 'migration': {
+        const named = [...d.matchAll(/\b(\d{14}_[a-z0-9_]+)/g)].map((m) => m[1])
+        return f.migrationsAdditive && named.every((n, i) => f.mainMigrationNames.includes(n) || n === f.ownMigrationName || ((i === named.length - 1 || d.trimEnd().endsWith(n)) && [...f.mainMigrationNames, f.ownMigrationName].some((m) => m.startsWith(n))))
+      }
+      case 'tables': {
+        if (!(f.offMainTables.length === f.ownTables.length && f.ownTables.every((t) => f.offMainTables.includes(t)) && tablesNamedOk(d))) return false
+        if (!e.rule?.pattern) return true
+        const hits = f.laterMatching(e.rule.pattern)
+        return hits.length > 0 && hits.every((t) => f.knownTables.includes(t))
+      }
+      case 'dirs': {
+        const added = e.rule?.pattern ? f.moduleDirsAdded(e.rule.pattern) : []
+        return added.length === 1 && added[0] === f.ownModuleDir
+      }
+      case 'models':
+        return f.modelsAdditive
+      case 'contract':
+        return f.contractOk
+      case 'vocab':
+        return f.vocabOk && f.contractOk && f.migrationsAdditive && f.outOfScope.length === 0 && pathsInScope(pathsListed(d), d)
+      case 'script':
+        return f.scriptOk(d)
+      case 'route-readers':
+        return f.routeReadersOk
+      case 'new-module':
+        return f.newModuleOk(d)
+      case 'harness-dir':
+        return f.harnessDirOk
+      case 'crg-v1':
+        return f.crgV1Ok
+      case 'crg-patterns':
+        return f.crgPatternsOk
+      case 'merged-package':
+        return f.mergedPackageOk(e.full[e.full.length - 1])
+      case 'fk-truncate': {
+        const parts = (d.match(/\(([^()]*)\)?\s*$/)?.[1] ?? '').split(' | ').map((x) => x.trim()).filter(Boolean)
+        const byGuard = (x: string) => /^23001 claims_exchange_outbox_/.test(x)
+        const byForeignKey = (x: string) => /^0A000 cannot truncate a table referenced/.test(x)
+        return /^TRUNCATE of the events/.test(d) && parts.length === 3 && parts.every((x) => byGuard(x) || byForeignKey(x)) && parts.some(byForeignKey) &&
+          f.referencingPrior.length > 0 && f.referencingPrior.every((t) => f.ownTables.includes(t))
+      }
+      case 'owner-clause': {
+        // Judged on what the line shows, like 'diff': a line its parents cut inside 'changed: ' shows no path, and its
+        // last clause may be cut. Every owner clause this rule knows must hold on this branch whatever the line shows.
+        const [first, ...clauses] = d.split('; ')
+        const paths = listAfter(first, /^changed: (.*)$/)
+        const pathsOk = (d.length < 'changed: '.length && 'changed: '.startsWith(d)) || (paths.length > 0 && pathsInScope(paths, first))
+        const clausesOk = clauses.every((c, i) => OWNER_CLAUSES[c.trim()] !== undefined || (i === clauses.length - 1 && Object.keys(OWNER_CLAUSES).some((k) => k.startsWith(c.trim()))))
+        return f.outOfScope.length === 0 && pathsOk && clausesOk && Object.values(OWNER_CLAUSES).every((o) => f.ownerOnMain(o.dir, o.file, o.exportName))
+      }
+      case 'aggregate':
+        return aggregate(e)
+    }
+  }
+
+  // The nested failures an aggregate line names: "<suite> <id> (…) FAIL" mentions (a range "T101–T107" counts each id),
+  // and the lists after "undocumented <suite> failures:", "cause not proven for:", "not a documented branch-only item
+  // of its level:" and "undocumented: Checkpoint A …; A8.5 …". A mention followed by PASS names a passing check.
+  type Ref = { key: string | null; tag: string; id: string; last: boolean; optional?: boolean }
+  const named = (e: NestedEntry): Ref[] => {
+    const d = e.detail
+    const own = e.full[e.full.length - 1]
+    const listed = d.match(/^(?:not a documented branch-only item of its level|cause not re-proved on this branch): (.*)$/)
+    if (listed) {
+      const items = listed[1].split(', ')
+      return items.map((item, i) => {
+        const [key, id = ''] = item.split(' ')
+        return { key, tag: key.split('>').pop() ?? key, id, last: i === items.length - 1 }
+      })
+    }
+    const refs: Ref[] = []
+    let tag = d.match(/^undocumented (\S+) failures: /)?.[1] ?? CHILD[own] ?? ''
+    const listAll = /^(undocumented \S+ failures|cause not proven for): /.test(d)
+    // A parenthesis describes a check ("A8.10 T101 (A8.9 T001–T130, …) FAIL"); it names no failing item itself.
+    const text = d.replace(/\([^()]*\)/g, '')
+    // Items and verdicts in order. A run of items is closed by the next verdict: a single verdict applies to each item of
+    // the run, and a list "FAIL/FAIL/PASS" of the same length applies item by item.
+    const token = /(?:\b(A\d+\.\d+|CRG-01B|CRG-01|Checkpoint A)\s+)?\b(T\d{3}|CRG-\d{3}|CRG-G\d{2}|CRGB-G\d{2}|B-G\d{2})(?:–T(\d{3}))?|\b((?:PASS|FAIL|N\/A)(?:\/(?:PASS|FAIL|N\/A))*)\b/g
+    let run: { tag: string; id: string }[] = []
+    for (const m of text.matchAll(token)) {
+      if (m[4]) {
+        const verdicts = m[4].split('/')
+        run.forEach((item, i) => {
+          const verdict = verdicts.length === run.length ? verdicts[i] : verdicts[0]
+          if (listAll || verdict === 'FAIL') refs.push({ key: null, tag: item.tag, id: item.id, last: false })
+        })
+        run = []
+        continue
+      }
+      if (m[1]) tag = m[1] === 'Checkpoint A' ? 'CRG-01' : m[1]
+      const first = Number(m[2].slice(1))
+      const ids = m[3] ? Array.from({ length: Number(m[3]) - first + 1 }, (_, k) => `T${String(first + k).padStart(3, '0')}`) : [m[2]]
+      for (const id of ids) run.push({ tag, id })
+    }
+    // Items with no verdict after them: the whole line lists failures ("undocumented … failures:", "cause not proven
+    // for:"), or the parent cut the line before their verdict, in which case any failure of that item must be proved.
+    for (const item of run) refs.push({ key: null, tag: item.tag, id: item.id, last: false, optional: !listAll })
+    // The last item may be cut by the parent's 300 characters: it is matched as a prefix.
+    if (refs.length) refs[refs.length - 1].last = true
+    return refs
+  }
+  const aggregate = (e: NestedEntry): boolean => {
+    const refs = named(e)
+    const below = all.filter((x) => x !== e && startsWith(x.full, e.full) && x.full.length > e.full.length)
+    if (refs.length === 0) {
+      // No named item: every failure below it in its own chain, or, where the parent cut that chain, below the same
+      // suite in another chain.
+      const own = e.full[e.full.length - 1]
+      const elsewhere = all.filter((x) => x !== e && x.full.slice(0, -1).includes(own) && x.full.indexOf(own) < x.full.length - 1)
+      const scope = below.length > 0 ? below : elsewhere
+      return scope.length > 0 && scope.every((x) => proved(x))
+    }
+    return refs.every((r) => {
+      // "<path> [A7.8]": a lower level read a space-nested line "[A7.9] [A7.8] T111 …" and printed the inner suite where
+      // the id belongs; it names every failure of that inner suite under that path.
+      const inner = r.key !== null ? r.id.match(/^\[([^\]]*)\]?$/)?.[1] : undefined
+      const path = inner !== undefined ? `${r.key}>${inner}` : ''
+      const matches = (x: NestedEntry) =>
+        inner !== undefined
+          ? keyOf(x).endsWith(`>${path}`) || keyOf(x).includes(`>${path}>`) || (r.last && keyOf(x).includes(`>${path}`))
+          : r.key !== null
+          ? r.last
+            ? (keyOf(x).endsWith(`>${r.key}`) || keyOf(x) === r.key || r.key.length > 0 && keyOf(x).includes(`>${r.key}`)) && x.id.startsWith(r.id)
+            : (keyOf(x).endsWith(`>${r.key}`) || keyOf(x) === r.key) && x.id === r.id
+          : x.full[x.full.length - 1] === r.tag && (r.last ? x.id.startsWith(r.id) : x.id === r.id)
+      const candidates = all.filter((x) => x !== e && matches(x))
+      const under = candidates.filter((x) => startsWith(x.full, e.full))
+      const pool = under.length > 0 ? under : candidates
+      return (pool.length > 0 || r.optional === true) && pool.every((x) => proved(x))
+    })
+  }
+
+  const proved = (e: NestedEntry): boolean => {
+    const seen = memo.get(e)
+    if (seen === 'pending') return false
+    if (seen !== undefined) return seen
+    memo.set(e, 'pending')
+    let result = false
+    if (e.rule !== null) {
+      if (e.cut) {
+        const own = e.full[e.full.length - 1]
+        result = all.some((x) => !x.cut && x !== e && x.full[x.full.length - 1] === own && x.id === e.id && proved(x))
+      } else result = e.rule.proofs.every((kind) => one(e, kind))
+    }
+    memo.set(e, result)
+    return result
+  }
+  return { proved, named }
+}
+
+// The facts of this branch that the proofs use, read from git at HEAD and origin/main, plus the database facts the
+// harness reads itself (the live tables, the applied migration checksums, the CRG v1 tables and the tables at the A9.4
+// merge).
+export type GitIo = { gitArgs: (args: string[]) => string; gitOk: (args: string[]) => boolean }
+export type BranchConstants = {
+  branch: string
+  moduleDir: string
+  harnessDir: string
+  migrationDir: string
+  ownTables: string[]
+  // The approved A9.5 tables, on main since its merge (aa8aed8).
+  priorTables: string[]
+  // The historical packages whose register and migration are on main: suite tag -> branch, register, migration dir.
+  mergedPackages: Record<string, { branch: string; register: string; migrationDir: string }>
+  // The A9.4 merge: tables created by migrations at that commit are older than A9.5 and A9.6.
+  a94Merge: string
+  ownPath: (path: string) => boolean
+  script: string
+  permissions: readonly string[]
+  errors: readonly string[]
+  auditActions: readonly string[]
+  priorOwnerDirs: string[]
+  routeServiceConsumers: string[]
+  crgBundledHarnesses: string[]
+}
+export type DatabaseFacts = { liveTables: string[]; appliedChecksumsMatch: boolean; v1CodingTables: number; referencingPrior: string[] }
+export type RunFacts = { headNow: string; atThisHead: boolean; cleanAtStart: boolean }
+
+export function branchFactsOf(io: GitIo, k: BranchConstants, db: DatabaseFacts, runFacts: RunFacts): NestedFacts & { checks: Record<string, boolean> } {
+  const { gitArgs, gitOk } = io
+  const show = (ref: string, path: string) => gitArgs(['show', `${ref}:${path}`])
+  const filesAt = (ref: string, dir: string) => gitArgs(['ls-tree', '-r', '--name-only', '--full-tree', ref, dir]).split(/\r?\n/).filter(Boolean)
+  const dirsAt = (ref: string, dir: string) => gitArgs(['ls-tree', '-d', '--name-only', '--full-tree', ref, dir]).split(/\r?\n/).filter(Boolean)
+  const grepAt = (ref: string, pattern: string, dir: string) =>
+    gitArgs(['grep', '--full-name', '-E', '-I', pattern, ref, '--', `:(top)${dir}`]).split(/\r?\n/).filter(Boolean).map((l) => l.slice(ref.length + 1))
+  const ancestors = new Map<string, boolean>()
+  const isAncestor = (sha: string) => {
+    if (!ancestors.has(sha)) ancestors.set(sha, /^[0-9a-f]{7,40}$/.test(sha) && gitOk(['merge-base', '--is-ancestor', sha, 'HEAD']))
+    return ancestors.get(sha) as boolean
+  }
+  const mergeOf = (name: string) => gitArgs(['log', 'origin/main', '--merges', `--grep=${name}$`, '-n', '1', '--format=%H'])
+  const mergedOnMain = (name: string) => {
+    const merge = mergeOf(name)
+    return merge.length === 40 && gitOk(['merge-base', '--is-ancestor', merge, 'origin/main']) && isAncestor(merge)
+  }
+  const changedPaths = gitArgs(['diff', '--name-only', 'origin/main...HEAD']).split(/\r?\n/).filter(Boolean)
+  const outOfScope = changedPaths.filter((p) => !k.ownPath(p))
+  const diffOf = (path: string) => gitArgs(['diff', 'origin/main...HEAD', '--', `:(top)${path}`]).split(/\r?\n/)
+  const addedIn = (path: string) => diffOf(path).filter((l) => /^\+(?!\+\+)/.test(l)).map((l) => l.slice(1).replace(/\r$/, ''))
+  const removedIn = (path: string) => diffOf(path).filter((l) => /^-(?!--)/.test(l)).map((l) => l.slice(1).replace(/\r$/, ''))
+
+  // Migrations: main's plus exactly the A9.6 one, main's bytes unchanged, every applied checksum equal (T008).
+  const migrationDirsAt = (ref: string) => dirsAt(ref, 'backend/prisma/migrations/').filter((d) => /\/\d{14}_/.test(d))
+  const headDirs = migrationDirsAt('HEAD')
+  const mainDirs = migrationDirsAt('origin/main')
+  const migrationsAdditive =
+    JSON.stringify(headDirs) === JSON.stringify([...mainDirs, k.migrationDir]) && gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', ...mainDirs.map((d) => `:(top)${d}`)]) && db.appliedChecksumsMatch
+  const mainTables = new Set(grepAt('origin/main', 'CREATE TABLE "', 'backend/prisma/migrations').map((l) => l.match(/CREATE TABLE "([^"]+)"/)?.[1] ?? '').filter(Boolean))
+  const offMainTables = db.liveTables.filter((t) => !mainTables.has(t) && t !== '_prisma_migrations')
+  const offMainMatching = (pattern: RegExp) => offMainTables.filter((t) => pattern.test(t))
+  const a94Tables = new Set(grepAt(k.a94Merge, 'CREATE TABLE "', 'backend/prisma/migrations').map((l) => l.match(/CREATE TABLE "([^"]+)"/)?.[1] ?? '').filter(Boolean))
+  const laterTables = db.liveTables.filter((t) => !a94Tables.has(t) && t !== '_prisma_migrations')
+  const laterMatching = (pattern: RegExp) => laterTables.filter((t) => pattern.test(t))
+  const knownTables = [...k.priorTables, ...k.ownTables]
+
+  // Module directories, schema models.
+  const moduleDirsAt = (ref: string) => dirsAt(ref, 'backend/src/modules/')
+  const mainModuleDirs = moduleDirsAt('origin/main')
+  const newModules = moduleDirsAt('HEAD').filter((d) => !mainModuleDirs.includes(d))
+  const moduleDirsAdded = (pattern: RegExp) => moduleDirsAt('HEAD').filter((d) => pattern.test(d) && !mainModuleDirs.includes(d))
+  const schemaAdded = addedIn('backend/prisma/schema.prisma')
+  const modelsAdded = schemaAdded.filter((l) => /^model /.test(l)).map((l) => l.replace(/^model (\w+).*/, '$1'))
+  const modelsAdditive = removedIn('backend/prisma/schema.prisma').length === 0 && modelsAdded.length === k.ownTables.length && modelsAdded.every((m) => /^ClaimsExchangeTransport(Attempt|Event)$/.test(m)) &&
+    k.ownTables.every((t) => schemaAdded.some((l) => l.includes(`@@map("${t}")`)))
+
+  // Contract and version literals of every module, at HEAD and on main (the A9.4 T008 reading, over every module).
+  const contractsAt = (ref: string) =>
+    grepAt(ref, "export const [A-Z_0-9]*(CONTRACT|VERSION)[A-Z_0-9]* = '", 'backend/src/modules')
+      .map((l) => l.match(/^([^:]+):.*export const ([A-Z_0-9]*(?:CONTRACT|VERSION)[A-Z_0-9]*) = '([^']+)'/))
+      .filter((m): m is RegExpMatchArray => m !== null && /\.(types|hash|serializer|v2)\.ts$/.test(m[1]))
+      .map((m) => `${m[1]}:${m[2]}=${m[3]}`)
+      .sort()
+  const contractsHead = contractsAt('HEAD')
+  const contractsMain = contractsAt('origin/main')
+  const contractsAdded = contractsHead.filter((c) => !contractsMain.includes(c))
+  const contractOk = contractsMain.length >= 25 && contractsMain.every((c) => contractsHead.includes(c)) && JSON.stringify(contractsAdded) === JSON.stringify([`${k.moduleDir}/transport.types.ts:TRANSPORT_CONTRACT=A9-TRANSPORT-ATTEMPT-1`])
+
+  // Vocabulary: error codes, permissions and audit actions (the A9.4 readings), and the app.ts wiring.
+  const listAt = (ref: string, path: string, pattern: RegExp) => [...show(ref, path).matchAll(pattern)].map((m) => m[1])
+  const delta = (path: string, pattern: RegExp) => {
+    const head = listAt('HEAD', path, pattern)
+    const main = listAt('origin/main', path, pattern)
+    return { kept: main.length > 0 && main.every((x) => head.includes(x)), added: head.filter((x) => !main.includes(x)) }
+  }
+  const sameList = (a: readonly string[], b: readonly string[]) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
+  const errors = delta('backend/src/shared/errors/error.types.ts', /^\s+'([A-Z_]+)',/gm)
+  const permissions = delta('backend/src/shared/authorization/authorization.types.ts', /^\s+'([A-Za-z_]+\.[A-Za-z_]+)',/gm)
+  const audits = delta('backend/src/modules/audit/audit.types.ts', /^\s+'([a-z_]+\.[a-z_]+)',/gm)
+  const appAdded = addedIn('backend/src/app.ts').filter((l) => l.trim() !== '' && !l.trim().startsWith('//'))
+  const appOk = removedIn('backend/src/app.ts').length === 0 && appAdded.length === 3 && appAdded.every((l) => /claims-exchange-transport\/transport\.route\.ts|transportIntentRouter|transportAttemptRouter/.test(l))
+  const vocabOk = errors.kept && permissions.kept && audits.kept && sameList(errors.added, k.errors) && sameList(permissions.added, k.permissions) && sameList(audits.added, k.auditActions) && appOk
+
+  // package.json: exactly the A9.6 script added, only test:unit changed, nothing else (the A9.6 T007 reading).
+  const pkgHead = JSON.parse(show('HEAD', 'backend/package.json') || '{}')
+  const pkgMain = JSON.parse(show('origin/main', 'backend/package.json') || '{}')
+  const scriptsAdded = Object.keys(pkgHead.scripts ?? {}).filter((s) => !(s in (pkgMain.scripts ?? {})))
+  const scriptsChanged = Object.keys(pkgMain.scripts ?? {}).filter((s) => pkgHead.scripts?.[s] !== pkgMain.scripts[s])
+  const rest = (p: any) => JSON.stringify({ ...p, scripts: undefined })
+  const lockfiles = changedPaths.filter((p) => /package-lock\.json$|bun\.lockb?$|yarn\.lock$|pnpm-lock\.yaml$|frontend\/package\.json$/.test(p))
+  const packageOk = JSON.stringify(scriptsAdded) === JSON.stringify([k.script]) && JSON.stringify(scriptsChanged) === JSON.stringify(['test:unit']) && rest(pkgHead) === rest(pkgMain) && lockfiles.length === 0
+  // A9.2 T009 prints the added script's name with the value of A9.2's OWN script (main's, unchanged).
+  const a92Script = pkgMain.scripts?.['test:a9:route-selection'] ?? ''
+  const scriptOk = (d: string) => {
+    const printed = d.match(new RegExp(`\\(${k.script.replace(/[.:]/g, '\\$&')} = "([^"]*)"?`))?.[1] ?? ''
+    return packageOk && a92Script !== '' && pkgHead.scripts?.['test:a9:route-selection'] === a92Script && printed.length > 0 && a92Script.startsWith(printed)
+  }
+
+  // A9.2 T031: the A9.2 files are main's, the service reads A9.1 only through its two readers, and its production
+  // importers are the route and the approved consumers.
+  const a92Dir = 'backend/src/modules/claims-exchange-route'
+  const unchangedDir = (dir: string) => filesAt('HEAD', dir).length > 0 && gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${dir}`])
+  const a92Same = unchangedDir(a92Dir)
+  const importers = [...new Set(grepAt('HEAD', "claims-exchange-route/route\\.service\\.ts'|from '\\./route\\.service\\.ts'", 'backend/src').map((l) => l.split(':')[0]))]
+    .filter((p) => /\.ts$/.test(p) && !p.startsWith('backend/src/integration/') && !/\.test\.ts$/.test(p))
+  const routeReadersOk = a92Same && sameList(importers, k.routeServiceConsumers)
+
+  // A9.3 T010 / A9.5 T010: the only new module is A9.6's, all paths in scope, no prior A9 owner file changed.
+  const priorOwnersSame = k.priorOwnerDirs.every(unchangedDir)
+  const newModuleOk = (d: string) => JSON.stringify(newModules) === JSON.stringify([k.moduleDir]) && outOfScope.length === 0 && priorOwnersSame && d.startsWith(`the only new module is ${k.moduleDir};`)
+
+  // B-G06 / A8.9 T127: no earlier suite changed; every changed integration path is in the A9.6 harness directory.
+  const integrationChanged = changedPaths.filter((p) => p.startsWith('backend/src/integration/'))
+  const harnessDirOk = integrationChanged.length > 0 && integrationChanged.every((p) => p.startsWith(`${k.harnessDir}/`))
+
+  // CRG-001: CRG-01 FINAL v2.0 supersedes v1.0; no v1 table; no v1 term in its module or migration.
+  const crgRegister = show('HEAD', 'docs/CRG-01_Coding_Release_Governance.md')
+  const crgModule = filesAt('HEAD', 'backend/src/modules/coding-release').map((p) => show('HEAD', p))
+  const crgMigration = show('HEAD', 'backend/prisma/migrations/20261104090000_crg_01_final_coding_release/migration.sql')
+  const crgV1Ok = /supersedes CRG-01 v1\.0/.test(crgRegister) && /CRG-01 FINAL/.test(crgRegister) && db.v1CodingTables === 0 && crgModule.length > 0 && crgMigration.length > 0 &&
+    !/coding_release_codes|coding_release_dataset_systems|CODE_IDENTITY_AMBIGUOUS/.test(crgModule.join('\n') + crgMigration) && gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', ':(top)backend/src/modules/coding-release'])
+
+  // CRG-G08: each bundled A7 pattern (the first `table_name ~* '(…)'` line that names import, as CRG-G08 reads it),
+  // matched against the live tables added since the A9.4 merge, finds only the approved A9.5 and A9.6 tables.
+  const bundledPatterns = k.crgBundledHarnesses.map((path) => (show('HEAD', path).split(/\r?\n/).find((l) => /table_name ~\* '\([^']*\)'/.test(l) && /import/.test(l)) ?? '').match(/table_name ~\* '(\([^']*\))'/)?.[1] ?? '')
+  const bundledHits = bundledPatterns.map((p) => (p ? laterMatching(new RegExp(p, 'i')) : null))
+  const crgHarnessesSame = k.crgBundledHarnesses.every((p) => p !== '' && gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${p}`]))
+  const crgPatternsOk = crgHarnessesSame && bundledHits.every((hits) => hits !== null && hits.every((t) => knownTables.includes(t))) && bundledHits.some((hits) => (hits ?? []).length > 0)
+
+  // A9.5 T005: the historical package's register and migration were added on its own branch, merged on main, and are
+  // byte-identical at HEAD (on this branch no commit in origin/main..HEAD adds them, by design).
+  const mergedPackageOk = (tag: string) => {
+    const pkg = k.mergedPackages[tag]
+    if (!pkg) return false
+    return mergedOnMain(pkg.branch) && filesAt('HEAD', pkg.register).length === 1 && filesAt('HEAD', pkg.migrationDir).length > 0 &&
+      gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${pkg.register}`, `:(top)${pkg.migrationDir}`]) &&
+      gitArgs(['log', '--diff-filter=A', '--format=%H', 'origin/main..HEAD', '--', `:(top)${pkg.register}`, `:(top)${pkg.migrationDir}`]) === ''
+  }
+
+  return {
+    branch: k.branch,
+    headNow: runFacts.headNow,
+    atThisHead: runFacts.atThisHead,
+    cleanAtStart: runFacts.cleanAtStart,
+    isAncestor,
+    mergedOnMain,
+    changedPaths,
+    outOfScope,
+    ownPath: k.ownPath,
+    mainMigrationNames: mainDirs.map((d) => d.split('/').pop() as string),
+    ownMigrationName: k.migrationDir.split('/').pop() as string,
+    migrationsAdditive,
+    ownTables: k.ownTables,
+    knownTables,
+    offMainTables,
+    offMainMatching,
+    laterMatching,
+    moduleDirsAdded,
+    ownModuleDir: k.moduleDir,
+    modelsAdditive,
+    contractOk,
+    vocabOk,
+    scriptOk,
+    routeReadersOk,
+    newModuleOk,
+    harnessDirOk,
+    crgV1Ok,
+    crgPatternsOk,
+    mergedPackageOk,
+    referencingPrior: db.referencingPrior,
+    ownerOnMain: (dir: string, file: string, exportName: string) =>
+      gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${dir}`]) && new RegExp(`export (async )?function ${exportName}\\b`).test(show('HEAD', file)),
+    checks: { migrationsAdditive, modelsAdditive, contractOk, vocabOk, packageOk, routeReadersOk, priorOwnersSame, harnessDirOk, crgV1Ok, crgPatternsOk, a95Merged: mergedPackageOk('A9.5'), offMainIsOwn: sameList(offMainTables, k.ownTables), referencingPriorIsOwn: db.referencingPrior.length > 0 && db.referencingPrior.every((t) => k.ownTables.includes(t)) },
+  }
+}
+
+// An earlier owner change a nested line names as missing from this branch's diff: on this branch it is on main.
+const OWNER_CLAUSES: Record<string, { dir: string; file: string; exportName: string }> = {
+  'the A6.4 owner change is not exactly the composer export': { dir: 'backend/src/modules/claim-draft', file: 'backend/src/modules/claim-draft/claim-draft.service.ts', exportName: 'composeCurrentDraft' },
+}
+
+// The historical branch whose pull request a 'pr' rule names, by suite.
+const PR_BRANCH: Record<string, string> = {
+  'A9.5': 'feature/a9-5-outbox-intent',
+  'A9.4': 'feature/a9-4-dubai-claim-mapping',
+  'A9.3': 'feature/a9-3-exchange-intent',
+}
+
+export const levelKey = keyOf
+
+// The raw log of every level, found through the chain of digests each parent printed (A9.5's output names A9.4's log
+// and its digest, A9.4's names A9.3's, … A8.10's names the A8.9 and CRG-01B logs) and read only when its bytes match.
+const CHAIN: { outer: string; parent: string; prefix: RegExp; topOnly: boolean; above: string[] }[] = [
+  { outer: 'A9.4', parent: 'A9.5', prefix: /^a95-nested-a94-A95-\d{13}\.log$/, topOnly: true, above: ['A9.5'] },
+  { outer: 'A9.3', parent: 'A9.4', prefix: /^a94-nested-a93-A94-\d{13}\.log$/, topOnly: true, above: ['A9.5', 'A9.4'] },
+  { outer: 'A9.2', parent: 'A9.3', prefix: /^a93-nested-a92-A93-\d{13}\.log$/, topOnly: true, above: ['A9.5', 'A9.4', 'A9.3'] },
+  { outer: 'A9.1', parent: 'A9.2', prefix: /^a92-nested-a91-A92-\d{13}\.log$/, topOnly: true, above: ['A9.5', 'A9.4', 'A9.3', 'A9.2'] },
+  { outer: 'A8.10', parent: 'A9.1', prefix: /^a91-nested-a810-A91-\d{13}\.log$/, topOnly: true, above: ['A9.5', 'A9.4', 'A9.3', 'A9.2', 'A9.1'] },
+  { outer: 'A8.9', parent: 'A8.10', prefix: /^a810-nested-a89-A810-\d{13}\.log$/, topOnly: false, above: ['A9.5', 'A9.4', 'A9.3', 'A9.2', 'A9.1', 'A8.10'] },
+  { outer: 'CRG-01B', parent: 'A8.10', prefix: /^a810-nested-crgb-A810-\d{13}\.log$/, topOnly: false, above: ['A9.5', 'A9.4', 'A9.3', 'A9.2', 'A9.1', 'A8.10'] },
+]
+export type ChainLog = { outer: string; name: string; sha256: string; verified: boolean }
+export function nestedEntriesOf(a95Output: string, read: (name: string) => Uint8Array | null, sha256: (bytes: Uint8Array) => string) {
+  const digests = (text: string) => [...text.matchAll(/\b([a-z0-9]+-nested-[a-z0-9]+-A\d+-\d{13}\.log) ([0-9a-f]{64})\b/g)].map((m) => ({ name: m[1], sha: m[2] }))
+  const texts: Record<string, string> = { 'A9.5': a95Output }
+  const logs: ChainLog[] = []
+  for (const level of CHAIN) {
+    const parentText = texts[level.parent] ?? ''
+    const named = digests(parentText).find((d) => level.prefix.test(d.name))
+    const bytes = named ? read(named.name) : null
+    const verified = named !== undefined && bytes !== null && sha256(bytes) === named.sha
+    logs.push({ outer: level.outer, name: named?.name ?? '', sha256: named?.sha ?? '', verified })
+    if (verified && bytes) texts[level.outer] = Buffer.from(bytes).toString('utf8')
+  }
+  // Every nested line a parent printed (cut at its 300 characters) is the start of a line of the child's verified log:
+  // the logs read here are the ones each parent ran and judged.
+  const disagreeing: string[] = []
+  let compared = 0
+  for (const level of CHAIN) {
+    const child = texts[level.outer]
+    if (child === undefined) continue
+    const childLines = child.split(/\r?\n/).filter((l) => l.startsWith(`[${level.outer}]`)).map((l) => l.slice(level.outer.length + 2).trimStart())
+    const prefix = `[${level.parent}]`
+    for (const line of (texts[level.parent] ?? '').split(/\r?\n/)) {
+      if (!line.startsWith(prefix)) continue
+      const m = line.slice(prefix.length).match(/^\s+nested: \[([^\]]+)\]\s?(.*)$/)
+      if (!m || m[1] !== level.outer) continue
+      const rest = m[2].trimStart().replace(/\s+$/, '')
+      compared += 1
+      if (!childLines.some((c) => c.startsWith(rest))) disagreeing.push(`${level.parent}>${level.outer}: ${rest.slice(0, 80)}`)
+    }
+  }
+  const entries = [
+    ...entriesOf(a95Output, 'A9.5', true, []),
+    ...CHAIN.flatMap((level) => (texts[level.outer] === undefined ? [] : entriesOf(texts[level.outer], level.outer, level.topOnly, level.above))),
+  ]
+  return { entries, logs, disagreeing, compared, complete: logs.every((l) => l.verified) }
+}

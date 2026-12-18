@@ -315,6 +315,12 @@ export const permissionCodes = [
   'claimsOutbox.register',
   'claimsOutbox.govern',
   'claimsOutbox.read',
+  // A9.6 - preparing one synthetic transport attempt for a STAGED_SYNTHETIC outbox intent (Admin), invoking the
+  // in-process synthetic port for it (Admin), and reading the attempt and its events (Admin, Viewer). None of them sends,
+  // contacts a payer or regulator, records an external transaction id or authorizes live transport.
+  'claimsTransport.prepare',
+  'claimsTransport.simulate',
+  'claimsTransport.read',
 ] as const
 
 export type PermissionCode = (typeof permissionCodes)[number]

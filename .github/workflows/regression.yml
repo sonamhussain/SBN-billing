@@ -141,15 +141,17 @@ jobs:
           # A9.5 Q22: a branch that carries the outbox writer provisioning script gets the writer login provisioned by the
           # administrator connection before its migrations and verified after them, as a deployment would (the writer's
           # credential is CLAIMS_OUTBOX_DATABASE_URL in the SBN_BACKEND_ENV secret). Without the script nothing runs.
-          PROVISION=src/scripts/provision-claims-outbox-writer.ts
-          if [ -f "backend/$PROVISION" ]; then (cd backend && node --env-file=.env "$PROVISION" provision); fi
+          # A9.6 implementation choice 1: the transport writer the same way (CLAIMS_TRANSPORT_DATABASE_URL in the same
+          # secret), each writer by its own script and only when the branch carries that script.
+          PROVISIONS="src/scripts/provision-claims-outbox-writer.ts src/scripts/provision-claims-transport-writer.ts"
+          for PROVISION in $PROVISIONS; do if [ -f "backend/$PROVISION" ]; then (cd backend && node --env-file=.env "$PROVISION" provision); fi; done
           # A branch that adds migrations or permissions is tested with them applied on top of main's baseline, as a
           # deployment would apply them. On main both commands change nothing (the bootstrap only upserts).
           (cd backend && npm run db:migrate:deploy)
           (cd backend && AUTHZ_DEV_BOOTSTRAP=true node --env-file=.env src/scripts/bootstrap-authz-dev.ts)
           # In CI the application login is the database superuser, so verify runs with its development flag (residual
           # R-A95-1, disclosed in the A9.5 register).
-          if [ -f "backend/$PROVISION" ]; then (cd backend && node --env-file=.env "$PROVISION" provision && node --env-file=.env "$PROVISION" verify --allow-superuser-app-login); fi
+          for PROVISION in $PROVISIONS; do if [ -f "backend/$PROVISION" ]; then (cd backend && node --env-file=.env "$PROVISION" provision && node --env-file=.env "$PROVISION" verify --allow-superuser-app-login); fi; done
           (cd backend && npm run db:status)
 
       - name: Start the API server
