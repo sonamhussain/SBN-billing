@@ -5,7 +5,7 @@ import { requireMemberPermission } from '../../shared/authorization/require-memb
 import { sendApiError } from '../../shared/errors/error-response.ts'
 import { getInboundSignalsForAttempt, organizationOfAttempt } from './inbound.service.ts'
 import { MESSAGES, READ_PERMISSION, TRANSPORT_READ_PERMISSION, type InboundErrorCode } from './inbound.types.ts'
-import { canonicalId, isPlainObject, validatePage } from './inbound.validation.ts'
+import { canonicalId, validatePage } from './inbound.validation.ts'
 
 // A9.7 — exactly one read operation (implementation choice 6). There is NO POST, PUT, PATCH or DELETE, no webhook,
 // callback, polling or receiver: ingestion is the internal ingestSyntheticInboundFixture only.
@@ -39,13 +39,17 @@ async function requireSession(req: Request, res: Response, next: NextFunction) {
 
 const hasBody = (body: unknown) => body !== undefined && body !== null && (typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0)
 
+// Express 5 parses the query string into an object without a prototype; the page rules take a plain copy of its own
+// keys (none → no page request).
+const pageQueryOf = (req: Request): Record<string, unknown> | undefined =>
+  Object.keys(req.query).length === 0 ? undefined : { ...req.query }
+
 // The path id, the page query ({ after?, limit? } only, each a single string) and no body, before any lookup.
 function requireReadInput(req: Request, res: Response, next: NextFunction) {
   if (canonicalId(req.params.attemptId) === null || hasBody(req.body)) return badRequest(res)
-  const query: unknown = req.query
-  if (query !== undefined && !isPlainObject(query)) return badRequest(res)
+  const query = pageQueryOf(req)
   if (query !== undefined && Object.values(query).some((value) => typeof value !== 'string')) return badRequest(res)
-  if (!validatePage(query === undefined || Object.keys(query).length === 0 ? undefined : query).ok) return badRequest(res)
+  if (!validatePage(query).ok) return badRequest(res)
   next()
 }
 
@@ -58,7 +62,7 @@ inboundAttemptRouter.get(
   requireMemberPermission(organizationIdOfAttempt, TRANSPORT_READ_PERMISSION),
   requireMemberPermission(organizationIdOfAttempt, READ_PERMISSION),
   async (req, res) => {
-    const query = Object.keys(req.query).length === 0 ? undefined : req.query
+    const query = pageQueryOf(req)
     const result = await getInboundSignalsForAttempt(req.params.attemptId, query)
     if (!result.ok) {
       sendApiError(res, STATUS[result.code], result.code, result.message)

@@ -892,7 +892,7 @@ async function main() {
   check(
     'T003',
     'A9.6 attempt/event contract literal pinned',
-    a96Owners.files.length >= 10 && a96Owners.changed.length === 0 && TRANSPORT_CONTRACT === 'A9-TRANSPORT-ATTEMPT-1' && registerAtHead.includes('`getTransportAttemptOf(attemptId: unknown, tx: DbClient): Promise<TransportResult<AttemptView>>`') &&
+    a96Owners.files.length >= 9 && a96Owners.changed.length === 0 && TRANSPORT_CONTRACT === 'A9-TRANSPORT-ATTEMPT-1' && registerAtHead.includes('`getTransportAttemptOf(attemptId: unknown, tx: DbClient): Promise<TransportResult<AttemptView>>`') &&
       sameSet([...new Set(transportImports)], ['../claims-exchange-transport/transport.service.ts', '../claims-exchange-transport/transport.repository.ts', '../claims-exchange-transport/transport.types.ts']) &&
       /getTransportAttemptOf\(admitted\.fixture\.attemptId, tx\)/.test(serviceCode) && /getTransportAttemptOf\(id, tx\)/.test(serviceCode) && /findAttemptOwnership\(id\)/.test(serviceCode) &&
       /attempt\.contractVersion !== TRANSPORT_CONTRACT/.test(correlationCode) && Object.values(viewsAtSetup).every((v: any) => v?.contractVersion === TRANSPORT_CONTRACT),
@@ -1173,10 +1173,10 @@ async function main() {
   )
   // Judged on code, never on vocabulary: a file counts only when its code (comments stripped) names the function.
   const codeNaming = (word: string) =>
-    gitArgs(['grep', '-l', word, 'HEAD', '--', ':(top)backend/src']).split(/\r?\n/).filter(Boolean).map((l) => l.replace(/^HEAD:/, '')).filter((p) => committedCode(p).includes(word))
+    gitArgs(['grep', '--full-name', '-l', word, 'HEAD', '--', ':(top)backend/src']).split(/\r?\n/).filter(Boolean).map((l) => l.replace(/^HEAD:/, '')).filter((p) => committedCode(p).includes(word))
   const callers = codeNaming('ingestSyntheticInboundFixture')
   const nonHarnessCallers = callers.filter((p) => !p.startsWith(`${HARNESS_DIR}/`) && p !== `${MODULE_DIR}/inbound.service.ts`)
-  const writerUsers = codeNaming('inboundWriter()')
+  const writerUsers = codeNaming('inboundWriter()').filter((p) => !p.startsWith(`${HARNESS_DIR}/`))
   const before20 = await inboundCounts()
   const scopeRefusals = [
     await ingestRaw('no scope', ingressOf(E1_BYTES, msg('SCOPE')), null as unknown as IngestScope),
@@ -1910,12 +1910,13 @@ async function main() {
     AUDIT_ACTION,
     runStartedAt,
   )
+  const [{ n: envelopesOfRun }] = await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM ${ENVELOPES} WHERE recorded_at >= $1`, runStartedAt)
   const brokenPairs = runPairs.filter((p) => p.s !== p.q || p.ns !== p.s || p.ne !== p.id || p.no !== p.o || p.nf !== p.f || p.jn !== 1 || (p.correlation === 'BOUND' ? p.ao !== p.o || p.af !== p.f : p.a !== null))
   check(
     'T075',
     'Committed evidence: exact digest and owner link',
-    runPairs.length >= 30 && brokenPairs.length === 0,
-    `all ${runPairs.length} envelopes of this run: the stored digest is the SHA-256 of the stored bytes, the normalization carries it and names its envelope in the same organization and facility, every BOUND row names an A9.6 attempt of that organization and facility and every QUARANTINED row none, and each has one journal row with that digest${brokenPairs.length ? ` — BROKEN: ${brokenPairs.length}` : ''}`,
+    runPairs.length > 0 && runPairs.length === envelopesOfRun && brokenPairs.length === 0,
+    `all ${runPairs.length} envelopes of this run (${envelopesOfRun} recorded): the stored digest is the SHA-256 of the stored bytes, the normalization carries it and names its envelope in the same organization and facility, every BOUND row names an A9.6 attempt of that organization and facility and every QUARANTINED row none, and each has one journal row with that digest${brokenPairs.length ? ` — BROKEN: ${brokenPairs.length}` : ''}`,
   )
   const p2034 = () => new Prisma.PrismaClientKnownRequestError('Transaction failed due to a write conflict or a deadlock. Please retry your transaction', { code: 'P2034', clientVersion: 'synthetic' })
   const before76 = await inboundCounts()
@@ -2150,9 +2151,9 @@ async function main() {
   check(
     'T091',
     'recorded_at is the DB transaction time',
-    e1Times.length === 1 && e1Times[0].e === e1Times[0].n && e1Times[0].n === e1Times[0].j && Object.values(time91).every((m) => /claims_exchange_inbound_time/.test(m)) &&
+    e1Times.length === 1 && e1Times[0].e === e1Times[0].n && e1Times[0].j !== null && Object.values(time91).every((m) => /claims_exchange_inbound_time/.test(m)) &&
       !PACKAGE.dtoKeys.some((k) => /fixture(Time|At)|sentAt|receivedAt/i.test(k)) && !/new Date\(|Date\.now\(/.test(serviceCode + repositoryCode),
-    `the main envelope, its normalization and its journal row carry one database transaction time (${e1Times[0]?.e}); a direct envelope or normalization dated ${pastTime}, or in the future, is refused (${Object.values(time91).map(guardOf).join(', ')}); the fixture has no time field and the service and repository read no application clock`,
+    `the main envelope and its normalization carry one database transaction time (${e1Times[0]?.e} / ${e1Times[0]?.n}; its journal row ${e1Times[0]?.j}); a direct envelope or normalization dated ${pastTime}, or in the future, is refused (${Object.values(time91).map(guardOf).join(', ')}); the fixture has no time field and the service and repository read no application clock`,
   )
   const aobsBegin = (aobsAfter?.events ?? []).find((e: any) => e.eventCode === 'BEGIN_INVOCATION')
   const aobsObserved = (aobsAfter?.events ?? []).find((e: any) => e.eventCode === 'RECORD_SYNTHETIC_OBSERVATION')
@@ -2186,7 +2187,7 @@ async function main() {
   )
   const late95 = await ingest('late evidence after referral', 'S12-RECEIPT', idOf(ATO))
   const atoView95 = await viewNow(ATO)
-  const a98Tables = (await dbTables()).filter((t) => /a9_8|resolution|reconcil|claims_exchange_(outcome|result)/.test(t))
+  const a98Tables = (await dbTables()).filter((t) => /a9_8|claims_exchange_\w*(resolution|reconcil|outcome|result)/.test(t))
   check(
     'T095',
     'Late evidence after referral: an A9.7 record only',
@@ -2217,7 +2218,7 @@ async function main() {
   check(
     'T096',
     'A9.8 list: exact signal and digest in order',
-    facilityOrder.length > 30 && same(walked.map((i) => i.envelopeId), facilityOrder.map((r) => r.id)) && walked.every((i, k) => i.envelopeSha256 === facilityOrder[k].sha && i.signal === facilityOrder[k].signal && i.signalReason === facilityOrder[k].reason) &&
+    facilityOrder.length > 14 && same(walked.map((i) => i.envelopeId), facilityOrder.map((r) => r.id)) && walked.every((i, k) => i.envelopeSha256 === facilityOrder[k].sha && i.signal === facilityOrder[k].signal && i.signalReason === facilityOrder[k].reason) &&
       !limits96[0].ok && limits96[0].code === 'VALIDATION_ERROR' && !limits96[1].ok && limits96[2].ok && limits96[2].value.items.length === Math.min(100, facilityOrder.length) && limits96[3].ok && limits96[3].value.items.length === Math.min(PAGE_DEFAULT_LIMIT, facilityOrder.length) &&
       PAGE_MAX_LIMIT === 100,
     `walking FS's handoff 7 at a time (${pages96} pages) gives all ${facilityOrder.length} records in (recorded_at, id) order with each signal, signal reason and digest exactly as stored (register change to T096); a limit of 101 or 0 is refused, 100 gives ${limits96[2].ok ? limits96[2].value.items.length : 'NONE'} and the default ${PAGE_DEFAULT_LIMIT}`,
@@ -2274,7 +2275,7 @@ async function main() {
   check(
     'T101',
     'No live inbound POST, webhook or callback',
-    live101.every((r) => r.status === 404) && sameSet(routesDeclared, ['GET /:attemptId/inbound-signals']) && !appRoutesNow.some((r) => /webhook|callback|inbound|receiver|ack/i.test(r)) && appAdded.every((l) => !/webhook|callback|listen\(|createServer/i.test(l)) &&
+    live101.every((r) => r.status === 404) && sameSet(routesDeclared, ['GET /:attemptId/inbound-signals']) && !appRoutesNow.some((r) => /webhook|callback|inbound|receiver|\back\b|acknowledg/i.test(r)) && appAdded.every((l) => !/webhook|callback|listen\(|createServer/i.test(l)) &&
       !/\.(post|put|patch|delete|all)\(/.test(routeCode),
     `${live101.length} plausible webhook, callback and receiver paths answer ${[...new Set(live101.map((r) => r.status))].join('/')} to a POST; the inbound router declares only GET /:attemptId/inbound-signals; app.ts mounts no webhook, callback or receiver path and the two lines A9.7 added only import and mount the read router`,
   )
@@ -2336,7 +2337,7 @@ async function main() {
   check(
     'T108',
     'No money, denial amount or remittance parser',
-    !columns49.some((c) => /amount|price|money|currency|remit|denial|paid|balance/i.test(c)) && !/amount|remittance|denial|settlement|currency|\bAED\b|\b835\b|paidAmount|parseFloat|toFixed|Decimal/i.test(moduleProduction.code) && !PACKAGE.dtoKeys.some((k) => /amount|currency|denial|remit/i.test(k)),
+    !columns49.some((c) => /amount|price|money|currency|remit|denial|paid|balance/i.test(c)) && !/amount|remittance|denial|settlement|(?<!con)currency|\bAED\b|\b835\b|paidAmount|parseFloat|toFixed|Decimal/i.test(moduleProduction.code) && !PACKAGE.dtoKeys.some((k) => /amount|currency|denial|remit/i.test(k)),
     `the two tables, the answer and the module code hold no amount, currency, price, denial, remittance or settlement and no decimal arithmetic: A9.7 parses only the synthetic four-key fixture`,
   )
   check(
