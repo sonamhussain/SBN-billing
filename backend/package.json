@@ -104,7 +104,8 @@
     "test:a9:exchange-intent": "node --env-file=.env src/integration/a9-exchange-intent/a9-exchange-intent.integration.ts",
     "test:a9:dubai-claim-mapping": "node --env-file=.env src/integration/a9-dubai-claim-mapping/a9-dubai-claim-mapping.integration.ts",
     "test:a9:outbox-intent": "node --env-file=.env src/integration/a9-outbox-governance/a9-outbox-governance.integration.ts",
-    "test:a9:transport-attempt": "node --env-file=.env src/integration/a9-transport-binding/a9-transport-binding.integration.ts"
+    "test:a9:transport-attempt": "node --env-file=.env src/integration/a9-transport-binding/a9-transport-binding.integration.ts",
+    "test:a9:inbound-evidence": "node --env-file=.env src/integration/a9-inbound-evidence/a9-inbound-evidence.integration.ts"
   },
   "keywords": [],
   "author": "",
