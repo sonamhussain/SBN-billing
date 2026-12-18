@@ -651,9 +651,10 @@ async function main() {
     // aside here. So are the two A9.1 claims-exchange profile tables, which are configuration, not claim records.
     // So are the two A9.5 claims-exchange outbox tables, owned and verified by their own block below.
     // So are the two A9.6 claims-exchange transport tables, owned and verified by their own block below.
+    // So are the two A9.7 claims-exchange inbound tables, owned and verified by their own block below.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table)),
       ),
     ].sort()
     check(
@@ -2133,6 +2134,102 @@ async function main() {
       'the A9.6 tables are exactly claims_exchange_transport_attempts and claims_exchange_transport_events after a clean replay',
       JSON.stringify(a96Created) === JSON.stringify(['claims_exchange_transport_attempts', 'claims_exchange_transport_events']) && JSON.stringify(transportTables) === JSON.stringify(a96Created),
       transportTables.join(', '),
+    )
+
+    // A9.7 — two append-only claims-exchange inbound tables: one controlled synthetic inbound envelope (exact bounded
+    // bytes and their SHA-256) and exactly one immutable normalization. CHECKs hold the contract, the synthetic source and
+    // format, the identity encoding, the canonical message id, 1–8192 bytes, the digest shapes, the closed vocabularies,
+    // the Q1 combinations (BOUND names an attempt and no quarantine reason; QUARANTINED names no attempt; UNMAPPED_SIGNAL
+    // iff UNMAPPED_CODE; a malformed fixture has no source code), and the fixed signal map; UNIQUE indexes hold one
+    // envelope per (organization, source, message id), the composite envelope scope and one normalization per envelope;
+    // insert guards hold database time, the recomputed digest, the facility's organization, the actor's own membership,
+    // the same-transaction pair, the raw digest and a BEGIN_INVOCATION behind every BOUND row; a deferred constraint
+    // trigger refuses an envelope committed without its normalization; a write-boundary trigger sorts first on both
+    // tables; both are append-only and cannot be truncated; every key is ON DELETE RESTRICT.
+    for (const trigger of [
+      'claims_exchange_inbound_envelopes_0_write_boundary_trg',
+      'claims_exchange_inbound_envelopes_insert_guard_trg',
+      'claims_exchange_inbound_envelopes_normalized_trg',
+      'claims_exchange_inbound_envelopes_append_only_trg',
+      'claims_exchange_inbound_envelopes_no_truncate_trg',
+      'claims_exchange_inbound_normalizations_0_write_boundary_trg',
+      'claims_exchange_inbound_normalizations_insert_guard_trg',
+      'claims_exchange_inbound_normalizations_append_only_trg',
+      'claims_exchange_inbound_normalizations_no_truncate_trg',
+    ]) {
+      check(`${trigger} is present after a clean replay`, replay.triggers.some((line) => line.endsWith(`:${trigger}`)))
+    }
+    for (const name of [
+      'claims_exchange_inbound_envelopes_pkey',
+      'claims_exchange_inbound_envelopes_contract_check',
+      'claims_exchange_inbound_envelopes_encoding_check',
+      'claims_exchange_inbound_envelopes_message_id_check',
+      'claims_exchange_inbound_envelopes_bytes_check',
+      'claims_exchange_inbound_envelopes_digest_check',
+      'claims_exchange_inbound_envelopes_organization_id_fkey',
+      'claims_exchange_inbound_envelopes_facility_id_fkey',
+      'claims_exchange_inbound_envelopes_recorded_by_user_id_fkey',
+      'claims_exchange_inbound_envelopes_recorded_by_membership_fkey',
+      'claims_exchange_inbound_normalizations_pkey',
+      'claims_exchange_inbound_normalizations_contract_check',
+      'claims_exchange_inbound_normalizations_values_check',
+      'claims_exchange_inbound_normalizations_bound_check',
+      'claims_exchange_inbound_normalizations_quarantined_check',
+      'claims_exchange_inbound_normalizations_signal_reason_check',
+      'claims_exchange_inbound_normalizations_signal_map_check',
+      'claims_exchange_inbound_normalizations_malformed_check',
+      'claims_exchange_inbound_normalizations_envelope_scope_fkey',
+      'claims_exchange_inbound_normalizations_attempt_scope_fkey',
+    ]) {
+      const line = replay.constraints.find((candidate) => candidate.includes(`:${name}:`)) ?? ''
+      check(`${name} is present after a clean replay`, line !== '' && (!name.endsWith('_fkey') || line.includes('ON DELETE RESTRICT')), line.slice(0, 160))
+    }
+    const inboundContracts = replay.constraints.filter((line) => /claims_exchange_inbound_(envelopes|normalizations)_contract_check/.test(line))
+    const inboundEncoding = replay.constraints.find((line) => line.includes('claims_exchange_inbound_envelopes_encoding_check')) ?? ''
+    const inboundValues = replay.constraints.find((line) => line.includes('claims_exchange_inbound_normalizations_values_check')) ?? ''
+    const inboundMap = replay.constraints.find((line) => line.includes('claims_exchange_inbound_normalizations_signal_map_check')) ?? ''
+    check(
+      'the A9.7 CHECKs pin A9-INBOUND-EVIDENCE-1, the controlled synthetic source and format, identity encoding only, the two correlations, five signals, one signal reason, four quarantine reasons and the four mapped codes, with no adjudication, payment, remittance, denial, approval or resolved code, after a clean replay',
+      inboundContracts.length === 2 && inboundContracts.every((line) => line.includes("'A9-INBOUND-EVIDENCE-1'")) &&
+        inboundContracts.some((line) => line.includes("'SBN-SYN-INBOUND-01'") && line.includes("'SBN-SYN-ACK-1'") && line.includes("'CONTROLLED_SYNTHETIC'")) &&
+        inboundEncoding.includes("'identity'") && !/'(gzip|deflate|br|base64)'/i.test(inboundEncoding) &&
+        ['BOUND', 'QUARANTINED', 'RECEIPT_OBSERVED', 'FORMAT_REJECTION_OBSERVED', 'BUSINESS_REJECTION_OBSERVED', 'PROCESSING_PENDING_OBSERVED', 'UNMAPPED_SIGNAL', 'UNMAPPED_CODE', 'MALFORMED_FIXTURE', 'ATTEMPT_NOT_FOUND', 'SCOPE_MISMATCH', 'ATTEMPT_NOT_BEGUN'].every((code) => inboundValues.includes(`'${code}'`)) &&
+        ['SYN_ACK_RECEIPT', 'SYN_REJECT_FORMAT', 'SYN_REJECT_BUSINESS', 'SYN_STATUS_PENDING'].every((code) => inboundMap.includes(`'${code}'`)) &&
+        !/'(\w*ADJUDICAT\w*|\w*PAID\w*|PAYMENT\w*|REMITTANCE\w*|DENIED\w*|APPROVED\w*|RESOLVED\w*|CONTRADICTORY_OWNER_FACTS)'/.test(`${inboundValues} ${inboundMap}`),
+      `${inboundValues.slice(0, 160)} | ${inboundMap.slice(0, 120)}`,
+    )
+    check(
+      'one envelope per (organization, source, message id), the composite envelope scope and one normalization per envelope are unique after a clean replay',
+      replay.indexes.some((line) => line.startsWith('claims_exchange_inbound_envelopes_message_key:') && /UNIQUE/i.test(line) && /\(organization_id, fixture_source_id, fixture_message_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_inbound_envelopes_scope_key:') && /UNIQUE/i.test(line) && /\(id, organization_id, facility_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_inbound_normalizations_envelope_id_key:') && /UNIQUE/i.test(line) && /\(envelope_id\)/.test(line)),
+    )
+    const inboundExpected: Record<string, string[]> = {
+      claims_exchange_inbound_envelopes: [
+        'id', 'organization_id', 'facility_id', 'fixture_source_id', 'fixture_message_id', 'fixture_manifest_sha256', 'content_encoding',
+        'envelope_bytes', 'envelope_sha256', 'format_literal', 'source_authority', 'recorded_by_user_id', 'recorded_by_membership_id',
+        'contract_version', 'recorded_at',
+      ],
+      claims_exchange_inbound_normalizations: [
+        'id', 'envelope_id', 'organization_id', 'facility_id', 'matched_attempt_id', 'correlation', 'quarantine_reason', 'normalized_signal',
+        'signal_reason', 'source_signal_code', 'raw_envelope_sha256', 'normalizer_contract', 'recorded_at',
+      ],
+    }
+    for (const [table, expected] of Object.entries(inboundExpected)) {
+      const actual = replay.columns.filter((line) => line.startsWith(`${table}.`)).map((line) => line.slice(table.length + 1).split(':')[0])
+      check(
+        `${table} carries exactly its ${expected.length} A9.7 columns, with no status, state, current, latest, resolved, payer, adjudication, payment or external transaction column, after a clean replay`,
+        actual.length === expected.length && actual.every((column) => expected.includes(column)),
+        actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
+      )
+    }
+    // The tables the A9.7 migration itself creates, read from its committed file, and each must exist after the replay.
+    const a97Created = [...readFileSync(new URL('../../prisma/migrations/20261218090000_a9_7_claims_exchange_inbound/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
+    const inboundTables = a97Created.filter((table) => replayedTables.has(table))
+    check(
+      'the A9.7 tables are exactly claims_exchange_inbound_envelopes and claims_exchange_inbound_normalizations after a clean replay',
+      JSON.stringify(a97Created) === JSON.stringify(['claims_exchange_inbound_envelopes', 'claims_exchange_inbound_normalizations']) && JSON.stringify(inboundTables) === JSON.stringify(a97Created),
+      inboundTables.join(', '),
     )
     // CRG-01 FINAL Checkpoint A — five append-only CRG-owned tables beside the reused A3 reference-dataset model:
     // the code-system identity of a dataset, numbered rights decisions, one complete import per edition, its immutable

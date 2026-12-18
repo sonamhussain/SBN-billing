@@ -312,6 +312,11 @@ export const apiErrorCodes = [
   'CLAIMS_TRANSPORT_TRANSITION_REFUSED',
   'CLAIMS_TRANSPORT_CONFLICT',
   'CLAIMS_TRANSPORT_INTEGRITY',
+  // A9.7 (A9-INBOUND-EVIDENCE-1): the inbound fixture was refused before anything was recorded; the message key is already
+  // recorded with different content; or the A9.6 attempt history is inconsistent. Nothing was recorded or derived.
+  'CLAIMS_INBOUND_SOURCE_REFUSED',
+  'CLAIMS_INBOUND_CONFLICT',
+  'CLAIMS_INBOUND_INTEGRITY',
 ] as const
 
 export type ApiErrorCode = (typeof apiErrorCodes)[number]
