@@ -48,6 +48,7 @@ model Organization {
   claimsExchangeProfileVersions  ClaimsExchangeProfileVersion[]
   claimsExchangeOutboxIntents    ClaimsExchangeOutboxIntent[]
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
+  claimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]
 
   @@map("organizations")
 }
@@ -318,6 +319,7 @@ model Facility {
   claimsExchangeProfileVersions ClaimsExchangeProfileVersion[]
   claimsExchangeOutboxIntents   ClaimsExchangeOutboxIntent[]
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
+  claimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]
 
   @@index([organizationId])
   @@map("facilities")
@@ -1126,6 +1128,7 @@ model User {
   claimsExchangeOutboxEventsActed        ClaimsExchangeOutboxEvent[]    @relation("ClaimsExchangeOutboxEventActor")
   claimsExchangeTransportAttemptsRecorded ClaimsExchangeTransportAttempt[] @relation("ClaimsExchangeTransportAttemptRecordedBy")
   claimsExchangeTransportEventsActed      ClaimsExchangeTransportEvent[]   @relation("ClaimsExchangeTransportEventActor")
+  claimsExchangeInboundEnvelopesRecorded  ClaimsExchangeInboundEnvelope[]  @relation("ClaimsExchangeInboundEnvelopeRecordedBy")
   @@unique([email])
   @@map("user")
 }
@@ -1205,6 +1208,7 @@ model OrganizationMembership {
   claimsExchangeOutboxEventsActed        ClaimsExchangeOutboxEvent[]    @relation("ClaimsExchangeOutboxEventActorMembership")
   recordedClaimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[] @relation("ClaimsExchangeTransportAttemptRecordedByMembership")
   claimsExchangeTransportEventsActed      ClaimsExchangeTransportEvent[]   @relation("ClaimsExchangeTransportEventActorMembership")
+  recordedClaimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]  @relation("ClaimsExchangeInboundEnvelopeRecordedByMembership")
 
   @@unique([organizationId, userId])
   @@index([userId])
@@ -3303,4 +3307,65 @@ model ClaimsExchangeTransportEvent {
   @@index([actorUserId])
   @@index([actorMembershipId])
   @@map("claims_exchange_transport_events")
+}
+
+/// A9.7 — Inbound Acknowledgements, Rejections & Status Normalization (A9-INBOUND-EVIDENCE-1). One controlled synthetic
+/// inbound envelope: exact bounded bytes, their SHA-256 and the trusted source scope. Append-only (SQL triggers);
+/// inserted only by the sbn_claims_inbound_writer login. Never a payer receipt, decision or payment.
+model ClaimsExchangeInboundEnvelope {
+  id                     String   @id @default(uuid()) @db.Uuid
+  organizationId         String   @map("organization_id") @db.Uuid
+  facilityId             String   @map("facility_id") @db.Uuid
+  fixtureSourceId        String   @map("fixture_source_id") @db.Text
+  fixtureMessageId       String   @map("fixture_message_id") @db.Text
+  fixtureManifestSha256  String   @map("fixture_manifest_sha256") @db.Char(64)
+  contentEncoding        String   @map("content_encoding") @db.Text
+  envelopeBytes          Bytes    @map("envelope_bytes")
+  envelopeSha256         String   @map("envelope_sha256") @db.Char(64)
+  formatLiteral          String   @map("format_literal") @db.Text
+  sourceAuthority        String   @map("source_authority") @db.Text
+  recordedByUserId       String   @map("recorded_by_user_id") @db.Uuid
+  recordedByMembershipId String   @map("recorded_by_membership_id") @db.Uuid
+  contractVersion        String   @map("contract_version") @db.Text
+  recordedAt             DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization         Organization                         @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  facility             Facility                             @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  recordedBy           User                                 @relation("ClaimsExchangeInboundEnvelopeRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  recordedByMembership OrganizationMembership               @relation("ClaimsExchangeInboundEnvelopeRecordedByMembership", fields: [recordedByMembershipId], references: [id], onDelete: Restrict, map: "claims_exchange_inbound_envelopes_recorded_by_membership_fkey")
+  normalizations       ClaimsExchangeInboundNormalization[]
+
+  @@unique([organizationId, fixtureSourceId, fixtureMessageId], map: "claims_exchange_inbound_envelopes_message_key")
+  @@unique([id, organizationId, facilityId], map: "claims_exchange_inbound_envelopes_scope_key")
+  @@index([facilityId, recordedAt, id], map: "claims_exchange_inbound_envelopes_facility_recorded_idx")
+  @@index([recordedByUserId])
+  @@index([recordedByMembershipId], map: "claims_exchange_inbound_envelopes_recorded_by_membership__idx")
+  @@map("claims_exchange_inbound_envelopes")
+}
+
+/// A9.7 — exactly one immutable normalization per envelope (correlation and signal are independent; Q1). The tenant-
+/// scoped foreign key (matched_attempt_id, organization_id, facility_id) -> claims_exchange_transport_attempts(id,
+/// organization_id, facility_id) exists in SQL only (claims_exchange_inbound_normalizations_attempt_scope_fkey): Prisma
+/// cannot model an optional relation over partly required fields, and the A9.6 model is therefore left unchanged.
+model ClaimsExchangeInboundNormalization {
+  id                 String   @id @default(uuid()) @db.Uuid
+  envelopeId         String   @unique(map: "claims_exchange_inbound_normalizations_envelope_id_key") @map("envelope_id") @db.Uuid
+  organizationId     String   @map("organization_id") @db.Uuid
+  facilityId         String   @map("facility_id") @db.Uuid
+  matchedAttemptId   String?  @map("matched_attempt_id") @db.Uuid
+  correlation        String   @db.Text
+  quarantineReason   String?  @map("quarantine_reason") @db.Text
+  normalizedSignal   String   @map("normalized_signal") @db.Text
+  signalReason       String?  @map("signal_reason") @db.Text
+  sourceSignalCode   String?  @map("source_signal_code") @db.Text
+  rawEnvelopeSha256  String   @map("raw_envelope_sha256") @db.Char(64)
+  normalizerContract String   @map("normalizer_contract") @db.Text
+  recordedAt         DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  envelope ClaimsExchangeInboundEnvelope @relation(fields: [envelopeId, organizationId, facilityId], references: [id, organizationId, facilityId], onDelete: Restrict, map: "claims_exchange_inbound_normalizations_envelope_scope_fkey")
+
+  @@index([envelopeId, organizationId, facilityId], map: "claims_exchange_inbound_normalizations_envelope_scope_idx")
+  @@index([matchedAttemptId, organizationId, facilityId], map: "claims_exchange_inbound_normalizations_attempt_scope_idx")
+  @@index([facilityId, recordedAt, id], map: "claims_exchange_inbound_normalizations_facility_recorded_idx")
+  @@map("claims_exchange_inbound_normalizations")
 }

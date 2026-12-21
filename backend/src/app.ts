@@ -112,6 +112,7 @@ import { codingValidationRouter } from './modules/coding-validation/coding-valid
 import { dubaiClaimMappingRouter } from './modules/dubai-claim-mapping/map.route.ts'
 import { outboxIntentRouter, outboxSubmissionRouter } from './modules/claims-exchange-outbox/outbox.route.ts'
 import { transportAttemptRouter, transportIntentRouter } from './modules/claims-exchange-transport/transport.route.ts'
+import { inboundAttemptRouter } from './modules/claims-exchange-inbound/inbound.route.ts'
 
 export const app = express()
 
@@ -485,6 +486,10 @@ app.use('/api/claim-outbox-intents', outboxIntentRouter)
 // network, endpoint, credential, external transaction id, acknowledgement, retry or worker; transportAuthorized is false.
 app.use('/api/claim-outbox-intents', transportIntentRouter)
 app.use('/api/claim-transport-attempts', transportAttemptRouter)
+// A9.7 - read the synthetic inbound evidence recorded for one transport attempt (A9-INBOUND-EVIDENCE-1): GET only. There
+// is no inbound POST, webhook, callback, polling or receiver; ingestion is internal. Every record carries sourceAuthority
+// CONTROLLED_SYNTHETIC, claimAdjudication and paymentStatus NOT_ESTABLISHED and transportAuthorized false.
+app.use('/api/claim-transport-attempts', inboundAttemptRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)
