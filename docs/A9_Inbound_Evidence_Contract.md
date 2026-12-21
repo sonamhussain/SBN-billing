@@ -22,14 +22,38 @@ it never keeps a mutable "latest status".
   head developer's **A9.7 Contract Decision Record v2** (18 December 2026). The package is the contract. The record
   changes it only where listed below.
 - **Questions Q1–Q5** (head developer, 16 December 2026) were answered by the architecture owner on 18 December 2026.
+
+### Conditional approval (18 December 2026)
+
 - **Reviewer role:** Architecture Owner
 - **Decision date:** 18 December 2026
 - **Contract:** `A9-INBOUND-EVIDENCE-1`
 - **Status:** CONDITIONAL ARCHITECTURE APPROVAL — five decisions (Q1–Q5) to be incorporated before FINAL approval;
   they are incorporated by Decision Record v2 and by this register.
-- **FINAL ARCHITECTURE APPROVAL:** requested with Decision Record v2. **Pending.** The date, role, contract and status
-  of the final approval will be recorded here verbatim when given.
-- **Authorization limit (18 December 2026 review):**
+- **FINAL ARCHITECTURE APPROVAL:** granted on 21 December 2026 on Decision Record v2, recorded verbatim below.
+
+### Final architecture approval (21 December 2026)
+
+- **Reviewer role:** Architecture Owner
+- **Decision date:** 21 December 2026
+- **Contract:** `A9-INBOUND-EVIDENCE-1`
+- **Approved version:** Contract Decision Record v2
+- **Status:** FINAL ARCHITECTURE APPROVAL
+- The Q1–Q5 decisions and R1–R3 clarifications are accepted.
+- To be preserved, as the approval lists them:
+  1. independent correlation and normalization, including `BOUND + UNMAPPED_SIGNAL`;
+  2. strict synthetic marker and fixture-manifest validation;
+  3. identity-only encoding and bounded immutable evidence;
+  4. tenant-scoped foreign keys and fail-closed integrity checks;
+  5. a complete, paginated A9.8 evidence handoff that selects no winning signal;
+  6. separate writer credentials and no public ingestion endpoint;
+  7. all original T001–T130 acceptance requirements.
+- The engineering review of the same date, at `8def9b938e859ce50aacf07fc18c8d6027d0fc43` with the manual run
+  `50354093875` (129/130 in both executions, only T130 pending), is **PRE-PR ENGINEERING PASS**. Still required before
+  merge: the A9.7 pull request against clean `main` at the exact pushed HEAD, two independent official PR-triggered
+  executions at 130/130 each (T005 and T130 included), the E1–E8 comparison with the original nested evidence and
+  SHA-256 manifests, and engineering FINAL PASS.
+- **Authorization limit (18 and 21 December 2026 reviews):**
   - Controlled synthetic inbound evidence only.
   - No payer ACK, adjudication, financial posting, real ingestion or external transmission is authorized.
   - **R-A95-1 and A10-RISK-01 remain OPEN. Self-merge is prohibited.**
@@ -42,13 +66,17 @@ it never keeps a mutable "latest status".
 - On **18 December 2026** the head developer decided to start A9.7 **before** the written FINAL approval, on this
   register and Decision Record v2. The reason given: the architecture owner was not available to review at that
   time.
-- Until FINAL approval is given:
-  - no pull request is opened;
-  - the branch is pushed only so that the head developer can run the regression workflow by hand
+- The written FINAL approval was given on **21 December 2026**, three days after the work began.
+- **Start-gate compliance is not claimed retrospectively.** The branch, the migration and the product code were created
+  on 18 December 2026, before that approval.
+- Until FINAL approval was given:
+  - no pull request was opened;
+  - the branch was pushed only so that the head developer could run the regression workflow by hand
     (`workflow_dispatch`): first the A9.6 suite on this branch, to prove the migration on PostgreSQL and to collect
     the exact nested lines this branch makes fail; later the A9.7 suite;
   - such a manual run is working evidence only, never an official run;
-  - any correction the final review requires is applied before submission.
+  - any correction the final review required was to be applied before submission; the final review required only
+    this register's approval record, applied on 21 December 2026.
 - This disclosure stays in the register.
 
 ## Start gate
@@ -68,7 +96,9 @@ it never keeps a mutable "latest status".
    - If an export were missing, work would stop and a separate owner-side change would be raised.
    - Private tables are never queried as a workaround, except through the database's own foreign-key and guard
      checks named in this register.
-4. Written FINAL architecture approval: **pending** (timing disclosure, above).
+4. Written FINAL architecture approval: **granted on 21 December 2026**, after the work began on 18 December 2026.
+   This item was not met when the branch was created, and the register does not claim otherwise (timing disclosure,
+   above).
 5. This register is the first commit of the A9.7 branch, before the migration.
 
 ## Dependencies (pinned at step 01)
@@ -263,7 +293,7 @@ it never keeps a mutable "latest status".
 |---|---|
 | S05 | valid attempt, unknown code → `BOUND`, `UNMAPPED_SIGNAL`, `UNMAPPED_CODE`, no quarantine reason |
 | S07 | unknown or foreign-organization attempt → `QUARANTINED` / `ATTEMPT_NOT_FOUND` |
-| T005 | this approval record: Architecture Owner, 18 December 2026, `A9-INBOUND-EVIDENCE-1`, the status lines |
+| T005 | this approval record: the conditional approval (Architecture Owner, 18 December 2026), the final approval (Architecture Owner, 21 December 2026, `A9-INBOUND-EVIDENCE-1`, Decision Record v2, FINAL ARCHITECTURE APPROVAL), the timing disclosure and the start-gate line; no approval line still pending |
 | T013 | manifest digest mismatch and an envelope matching no pinned template are both refused before any write |
 | T024 | only `contentEncoding: identity` passes |
 | T028 | closed marker list: positive `CASE-001`, `CASE-500`, `CASE-999`; negative out of range, non-canonical, Emirates ID-like, policy or member, authorization references |
@@ -328,5 +358,5 @@ slotless fixture, admitted only byte for byte.
 
 ## Open before submission
 
-1. FINAL ARCHITECTURE APPROVAL of Decision Record v2: pending.
+1. FINAL ARCHITECTURE APPROVAL of Decision Record v2: **granted** on 21 December 2026 (approval record, above).
 2. Fixture template SHA-256 values: **done** (table above).

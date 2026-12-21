@@ -912,9 +912,12 @@ async function main() {
     date: /\*\*Decision date:\*\* 18 December 2026/.test(registerFlat),
     contract: /\*\*Contract:\*\* `A9-INBOUND-EVIDENCE-1`/.test(registerFlat),
     status: /\*\*Status:\*\* CONDITIONAL ARCHITECTURE APPROVAL/.test(registerFlat),
-    final: /\*\*FINAL ARCHITECTURE APPROVAL:\*\*/.test(registerFlat),
+    final: /\*\*FINAL ARCHITECTURE APPROVAL:\*\* granted on 21 December 2026 on Decision Record v2/.test(registerFlat),
+    finalRecord: /### Final architecture approval \(21 December 2026\) - \*\*Reviewer role:\*\* Architecture Owner - \*\*Decision date:\*\* 21 December 2026 - \*\*Contract:\*\* `A9-INBOUND-EVIDENCE-1` - \*\*Approved version:\*\* Contract Decision Record v2 - \*\*Status:\*\* FINAL ARCHITECTURE APPROVAL /.test(registerFlat),
+    disclosure: registerFlat.includes('On **18 December 2026** the head developer decided to start A9.7 **before** the written FINAL approval') && registerFlat.includes('**Start-gate compliance is not claimed retrospectively.**') && registerFlat.includes('This disclosure stays in the register.'),
+    startGate: registerFlat.includes('4. Written FINAL architecture approval: **granted on 21 December 2026**, after the work began on 18 December 2026.'),
+    nothingPending: !/\*\*Pending\.\*\*|approval[^.]*: \*\*pending\*\*|FINAL ARCHITECTURE APPROVAL of Decision Record v2: pending/i.test(registerFlat),
   }
-  const finalGiven = /\*\*FINAL ARCHITECTURE APPROVAL:\*\* (?!requested with Decision Record v2\. \*\*Pending\.\*\*)/.test(registerFlat)
   const firstAdding = (path: string) => gitArgs(['log', '--diff-filter=A', '--format=%H', 'origin/main..HEAD', '--', `:(top)${path}`]).split(/\r?\n/).filter(Boolean).pop() ?? ''
   const registerCommit = firstAdding(REGISTER_DOC)
   const migrationCommit = firstAdding(MIGRATION_FILE)
@@ -924,7 +927,7 @@ async function main() {
     'A9.7 approval record: role, date and contract',
     Object.values(approvalLines).every(Boolean) && registerCommit !== '' && registerCommit === firstBranchCommit && migrationCommit !== '' && gitOk(`merge-base --is-ancestor ${registerCommit} ${migrationCommit}`) &&
       registerFlat.includes('R-A95-1 and A10-RISK-01 remain OPEN. Self-merge is prohibited.') && registerFlat.includes('Live ingestion (gates I1–I8 of the package) needs a separate approved contract.'),
-    `${REGISTER_DOC} records the approval record (register change to T005): Reviewer role Architecture Owner (${approvalLines.role ? 'yes' : 'NO'}), Decision date 18 December 2026 (${approvalLines.date ? 'yes' : 'NO'}), Contract A9-INBOUND-EVIDENCE-1 (${approvalLines.contract ? 'yes' : 'NO'}), the CONDITIONAL status line (${approvalLines.status ? 'yes' : 'NO'}) and the FINAL line (${approvalLines.final ? (finalGiven ? 'given' : 'pending') : 'MISSING'}); committed as the branch's first commit (${registerCommit.slice(0, 7)}${registerCommit === firstBranchCommit ? '' : ` ≠ first ${firstBranchCommit.slice(0, 7)}`}), before the migration (${migrationCommit.slice(0, 7) || 'none'}); R-A95-1 and A10-RISK-01 open, self-merge prohibited`,
+    `${REGISTER_DOC} records the approval record (register change to T005): the conditional approval of 18 December 2026 kept as history (role ${approvalLines.role ? 'yes' : 'NO'}, date ${approvalLines.date ? 'yes' : 'NO'}, contract ${approvalLines.contract ? 'yes' : 'NO'}, CONDITIONAL status ${approvalLines.status ? 'yes' : 'NO'}); the FINAL ARCHITECTURE APPROVAL granted on 21 December 2026 (${approvalLines.final ? 'yes' : 'NO'}) with its verbatim record — Architecture Owner, 21 December 2026, A9-INBOUND-EVIDENCE-1, Contract Decision Record v2, FINAL ARCHITECTURE APPROVAL (${approvalLines.finalRecord ? 'yes' : 'NO'}); the timing disclosure, start on 18 December 2026 before approval and no retrospective start-gate claim (${approvalLines.disclosure ? 'yes' : 'NO'}); start-gate item 4 (${approvalLines.startGate ? 'yes' : 'NO'}); no approval line pending (${approvalLines.nothingPending ? 'yes' : 'NO'}); committed as the branch's first commit (${registerCommit.slice(0, 7)}${registerCommit === firstBranchCommit ? '' : ` ≠ first ${firstBranchCommit.slice(0, 7)}`}), before the migration (${migrationCommit.slice(0, 7) || 'none'}); R-A95-1 and A10-RISK-01 open, self-merge prohibited`,
   )
   const originHeadAtStart = gitArgs(['rev-parse', '--verify', '--quiet', `origin/${a97Branch}`])
   const branchAtStart = git('rev-parse --abbrev-ref HEAD')
