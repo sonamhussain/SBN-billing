@@ -317,6 +317,17 @@ export const apiErrorCodes = [
   'CLAIMS_INBOUND_SOURCE_REFUSED',
   'CLAIMS_INBOUND_CONFLICT',
   'CLAIMS_INBOUND_INTEGRITY',
+  // A9.8 (A9-RECONCILIATION-1): the attempt is not uncertain; the predecessor or transition is refused; a resend or retry
+  // is never authorized; the evidence could not be read completely; the write could not be recorded safely; or the source,
+  // scope or history is inconsistent. Nothing was recorded or derived. UNAVAILABLE (503) is a database failure.
+  'CLAIMS_RECONCILIATION_NOT_UNCERTAIN',
+  'CLAIMS_RECONCILIATION_PREDECESSOR_MISMATCH',
+  'CLAIMS_RECONCILIATION_TRANSITION_REFUSED',
+  'CLAIMS_RECONCILIATION_RETRY_NOT_AUTHORIZED',
+  'CLAIMS_RECONCILIATION_EVIDENCE_INCOMPLETE',
+  'CLAIMS_RECONCILIATION_CONFLICT',
+  'CLAIMS_RECONCILIATION_INTEGRITY',
+  'CLAIMS_RECONCILIATION_UNAVAILABLE',
 ] as const
 
 export type ApiErrorCode = (typeof apiErrorCodes)[number]

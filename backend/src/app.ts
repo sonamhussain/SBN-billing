@@ -113,6 +113,7 @@ import { dubaiClaimMappingRouter } from './modules/dubai-claim-mapping/map.route
 import { outboxIntentRouter, outboxSubmissionRouter } from './modules/claims-exchange-outbox/outbox.route.ts'
 import { transportAttemptRouter, transportIntentRouter } from './modules/claims-exchange-transport/transport.route.ts'
 import { inboundAttemptRouter } from './modules/claims-exchange-inbound/inbound.route.ts'
+import { reconciliationAttemptRouter, reconciliationCaseRouter, reconciliationQueueRouter } from './modules/claims-exchange-reconciliation/reconciliation.route.ts'
 
 export const app = express()
 
@@ -490,6 +491,12 @@ app.use('/api/claim-transport-attempts', transportAttemptRouter)
 // is no inbound POST, webhook, callback, polling or receiver; ingestion is internal. Every record carries sourceAuthority
 // CONTROLLED_SYNTHETIC, claimAdjudication and paymentStatus NOT_ESTABLISHED and transportAuthorized false.
 app.use('/api/claim-transport-attempts', inboundAttemptRouter)
+// A9.8 - open, record and read one reconciliation case per uncertain synthetic attempt (A9-RECONCILIATION-1), and the
+// facility queue. Administrative metadata only: there is no resend, retry, worker, provider call or payer status route;
+// retryAuthorized is false and externalOutcome, payerDecision and paymentStatus are NOT_ESTABLISHED on every answer.
+app.use('/api/claim-transport-attempts', reconciliationAttemptRouter)
+app.use('/api/claim-reconciliation-cases', reconciliationCaseRouter)
+app.use('/api/facilities', reconciliationQueueRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)

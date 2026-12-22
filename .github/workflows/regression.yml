@@ -144,7 +144,8 @@ jobs:
           # A9.6 implementation choice 1: the transport writer the same way (CLAIMS_TRANSPORT_DATABASE_URL in the same
           # secret), each writer by its own script and only when the branch carries that script.
           # A9.7 implementation choice 6: the inbound writer the same way (CLAIMS_INBOUND_DATABASE_URL in the same secret).
-          PROVISIONS="src/scripts/provision-claims-outbox-writer.ts src/scripts/provision-claims-transport-writer.ts src/scripts/provision-claims-inbound-writer.ts"
+          # A9.8 implementation choice 14: the reconciliation writer the same way (CLAIMS_RECONCILIATION_DATABASE_URL in the same secret).
+          PROVISIONS="src/scripts/provision-claims-outbox-writer.ts src/scripts/provision-claims-transport-writer.ts src/scripts/provision-claims-inbound-writer.ts src/scripts/provision-claims-reconciliation-writer.ts"
           for PROVISION in $PROVISIONS; do if [ -f "backend/$PROVISION" ]; then (cd backend && node --env-file=.env "$PROVISION" provision); fi; done
           # A branch that adds migrations or permissions is tested with them applied on top of main's baseline, as a
           # deployment would apply them. On main both commands change nothing (the bootstrap only upserts).
