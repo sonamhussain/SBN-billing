@@ -2701,12 +2701,26 @@ async function main() {
   const a97Undocumented = a97Failing.filter((id) => !RULES['A9.7']?.[id])
   const a97Unproved = a97Top.filter((e) => verdictOf(e) !== 'proved').map((e) => e.id)
   const a97Substantive = a97Rows.filter((row) => !RULES['A9.7']?.[row.id])
+  // The nine deeper raw logs, one per level that keeps its nested output, by name: a missing or an extra one is a failure.
+  const NESTED_LOGS = ['A9.6', 'A9.5', 'A9.4', 'A9.3', 'A9.2', 'A9.1', 'A8.10', 'A8.9', 'CRG-01B']
+  const conditions119: Record<string, boolean> = {
+    'A9.7 ran to its summary of 130 checks': a97Ran && Number(a97Summary?.[2]) === 130,
+    'its summary agrees with its printed lines': Number(a97Summary?.[2]) - Number(a97Summary?.[1]) === a97Failing.length && a97Passing === 130 - a97Failing.length,
+    'every failure is a written rule': a97Undocumented.length === 0,
+    'every cause is re-proved here': a97Unproved.length === 0 && same(a97Top.map((e) => e.id), a97Failing),
+    'every substantive check passes': a97Substantive.length > 0 && a97Substantive.every((row) => row.verdict === 'PASS'),
+    'its raw log is kept byte for byte': existsSync(a97Log) && sha256Of(readFileSync(a97Log)) === sha256Of(Buffer.from(a97Chain.output)),
+    'the nine deeper logs match their digests': nested.complete && same(nested.logs.map((l) => l.outer), NESTED_LOGS),
+    'parents and children agree': nested.disagreeing.length === 0 && nested.compared > 0,
+    'A9.7 names its evidence digests': a97Digests.size >= 3,
+    'no foreign SYNTHETIC_ role at the start': foreignSyntheticRoles.length === 0,
+    'the memo folder started empty': memoStartOk,
+  }
+  const broken119 = Object.entries(conditions119).filter(([, ok]) => !ok).map(([name]) => name)
   check(
     'T119',
     'Nested A9.7 to A9.1 and A8.10 to A1 retained',
-    a97Ran && Number(a97Summary?.[2]) === 130 && Number(a97Summary?.[2]) - Number(a97Summary?.[1]) === a97Failing.length && a97Passing === 130 - a97Failing.length && a97Undocumented.length === 0 && a97Unproved.length === 0 && same(a97Top.map((e) => e.id), a97Failing) &&
-      a97Substantive.length > 0 && a97Substantive.every((row) => row.verdict === 'PASS') && existsSync(a97Log) && sha256Of(readFileSync(a97Log)) === sha256Of(Buffer.from(a97Chain.output)) && nested.complete && nested.disagreeing.length === 0 && nested.compared > 0 &&
-      a97Digests.size >= 3 && nested.logs.length >= 10 && foreignSyntheticRoles.length === 0 && memoStartOk,
+    broken119.length === 0,
     !a97Ran
       ? 'the A9.7 suite did not complete'
       : a97Undocumented.length > 0
@@ -2717,7 +2731,9 @@ async function main() {
             ? `a nested raw log was not named by its parent or did not match the digest its parent printed: ${nested.logs.filter((l) => !l.verified).map((l) => `${l.outer} ${l.name || '(none)'}`).join(', ')}`
             : nested.disagreeing.length > 0
               ? `nested lines a parent printed that are not in the child's log: ${nested.disagreeing.slice(0, 5).join(' | ')}`
-              : `nested ${(a97Chain.output.match(/\[A9\.7\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A9.7] automated summary: ', 'A9.7 ')}: every one of its ${a97Substantive.length} checks outside its written rules PASS, and its ${a97Failing.length} failures (${a97Failing.join(', ') || 'none'}) are each a written branch, HEAD, scope or aggregate rule whose cause is re-proved on this branch; its output is kept byte for byte in backend/${a97Log} and ${nested.logs.length} deeper raw logs (${nested.logs.map((l) => l.outer).join(', ')}) match the digests their parents printed; the chain started with no SYNTHETIC_ role and ${memoDir === '' ? 'no memo folder (a local run)' : 'an empty memo folder'}`,
+              : broken119.length > 0
+                ? `not met: ${broken119.join('; ')}`
+                : `nested ${(a97Chain.output.match(/\[A9\.7\] automated summary: [^\n]*/) ?? ['no summary'])[0].replace('[A9.7] automated summary: ', 'A9.7 ')}: every one of its ${a97Substantive.length} checks outside its written rules PASS, and its ${a97Failing.length} failures (${a97Failing.join(', ') || 'none'}) are each a written branch, HEAD, scope or aggregate rule whose cause is re-proved on this branch; its output is kept byte for byte in backend/${a97Log} and ${nested.logs.length} deeper raw logs (${nested.logs.map((l) => l.outer).join(', ')}) match the digests their parents printed; the chain started with no SYNTHETIC_ role and ${memoDir === '' ? 'no memo folder (a local run)' : 'an empty memo folder'}`,
   )
 
   // T120 — the repository's own replay proves columns, constraints, indexes and triggers. The grants, functions and

@@ -287,3 +287,7 @@ read:
    instead of 503 `CLAIMS_RECONCILIATION_UNAVAILABLE` (T100), and the replay script counted the A9.8 case table as an A7.4
    evidence-case table (T119, T120, T126, T129). A9.7's "no staging caller" checks (T020, T089) see this harness as a
    caller; the `staging-caller` rule re-proved in that run that no production code calls it.
+   The second run (workflow run 51081496405, HEAD `51590a5`) was 126/130 in both runs with T100 and T120 PASS. T119 asked
+   for ten deeper nested logs where the chain has nine (a harness count error, corrected to the nine exact names). In run 2
+   the accepted A6.4 T109 (a race on timing) failed and run 1 passed it, so E8 differed; the same check also failed in one
+   of the two runs of workflow run 50347027629, before A9.8. No A6.4 file is changed here.
