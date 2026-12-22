@@ -281,4 +281,6 @@ read:
 
 ## Open before submission
 
-1. The acceptance harness T001–T130 and the nested rules.
+1. The acceptance harness T001–T130 is written (`test:a9:exchange-reconciliation`) and has not yet run on PostgreSQL. The
+   nested A9.7 rules are confirmed against the real FAIL lines of its first CI run; A9.7's "no staging caller" checks
+   (T020, T089) see this harness as a caller, which the `staging-caller` rule re-proves: no production code calls it.
