@@ -281,6 +281,9 @@ read:
 
 ## Open before submission
 
-1. The acceptance harness T001–T130 is written (`test:a9:exchange-reconciliation`) and has not yet run on PostgreSQL. The
-   nested A9.7 rules are confirmed against the real FAIL lines of its first CI run; A9.7's "no staging caller" checks
-   (T020, T089) see this harness as a caller, which the `staging-caller` rule re-proves: no production code calls it.
+1. Two official CI runs at one pushed HEAD, both 130/130, with E1–E8 PASS and the pull request open (T130). The first
+   harness run (workflow run 51062495981, HEAD `8a5a685`, before the pull request) was 124/130 in both runs, E1–E8 PASS.
+   It found two defects, corrected since: a connection lost during an outage reached the caller as an unclassified error
+   instead of 503 `CLAIMS_RECONCILIATION_UNAVAILABLE` (T100), and the replay script counted the A9.8 case table as an A7.4
+   evidence-case table (T119, T120, T126, T129). A9.7's "no staging caller" checks (T020, T089) see this harness as a
+   caller; the `staging-caller` rule re-proved in that run that no production code calls it.

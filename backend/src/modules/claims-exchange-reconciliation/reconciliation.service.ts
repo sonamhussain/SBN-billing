@@ -10,7 +10,7 @@ import { getOutboxIntentOf } from '../claims-exchange-outbox/outbox.service.ts'
 import { getTransportAttemptOf } from '../claims-exchange-transport/transport.service.ts'
 import { listInboundEvidenceForFacilityOf, listInboundSignalsForAttemptOf } from '../claims-exchange-inbound/inbound.service.ts'
 import type { AttemptView } from '../claims-exchange-transport/transport.types.ts'
-import { openReasonOf } from './reconciliation.policy.ts'
+import { isDatabaseUnavailable, openReasonOf } from './reconciliation.policy.ts'
 import { needsNewCheckpoint, nextCaseState, reduceCase } from './reconciliation.reducer.ts'
 import {
   findActorMembership,
@@ -94,14 +94,6 @@ const isRetryable = (error: unknown) =>
   (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === 'P2034' || error.code === 'P2002')) ||
   adapterKind(error) === 'TransactionWriteConflict' ||
   (error instanceof Error && /could not serialize access|40001|deadlock detected|40P01|duplicate key value violates unique constraint|23505/.test(error.message))
-
-// The database could not be reached or the connection was lost: no outcome and no evidence conclusion may be inferred.
-const isUnavailable = (error: unknown) =>
-  (error instanceof Prisma.PrismaClientKnownRequestError && ['P1001', 'P1002', 'P1008', 'P1017', 'P2024', 'P2028'].includes(error.code)) ||
-  error instanceof Prisma.PrismaClientInitializationError ||
-  ['DatabaseNotReachable', 'ConnectionClosed', 'SocketTimeout', 'TlsConnectionError'].includes(String(adapterKind(error))) ||
-  (error instanceof Error &&
-    /Connection terminated|ECONNRESET|ECONNREFUSED|server closed the connection|terminating connection|the database system is (starting up|shutting down|in recovery)|Can't reach database server|Transaction already closed|Transaction API error|timeout exceeded when trying to connect/i.test(error.message))
 
 // The database guards are the backstop behind every service check; each refusal keeps its contract code.
 function guardAnswer(error: unknown): ReconFailure | null {
@@ -312,7 +304,7 @@ async function runWrite<T extends { case: ReconciliationView }>(targets: LockTar
       }
       const guarded = guardAnswer(error)
       if (guarded) return guarded
-      if (isUnavailable(error)) return reconcileUnknown(attempted.event, recorded)
+      if (isDatabaseUnavailable(error)) return reconcileUnknown(attempted.event, recorded)
       throw error
     }
   }
@@ -336,7 +328,7 @@ async function readOrRefuse<T>(db: DbClient | undefined, run: (tx: DbClient) => 
     return { ok: true, value: await withReadSnapshot(db, run, { timeoutMs: SNAPSHOT_TIMEOUT_MS }) }
   } catch (error) {
     if (error instanceof ReconRefusal) return error.refusal
-    if (db === undefined && isUnavailable(error)) return failure('CLAIMS_RECONCILIATION_UNAVAILABLE', 'READ')
+    if (db === undefined && isDatabaseUnavailable(error)) return failure('CLAIMS_RECONCILIATION_UNAVAILABLE', 'READ')
     throw error
   }
 }

@@ -25,6 +25,7 @@ import { CONTENT_ENCODING, INBOUND_CONTRACT, INBOUND_EVIDENCE_DTO_KEYS, type Inb
 import {
   evaluateEventOf,
   evaluateOpeningOf,
+  getReconciliationCase,
   getReconciliationCaseOf,
   openReconciliationCase,
   recordReconciliationEvent,
@@ -1103,15 +1104,17 @@ async function main() {
   // A one-line list or union extended in place (the Viewer's permission line, the audit entity union) shows as one removed
   // and one added line. It is still purely additive when the added line is the removed line with one inserted span that
   // names only A9.8 vocabulary; every other removed line is a removal.
-  const inlineInsertion = (before: string, after: string) => {
+  const insertedSpan = (before: string, after: string) => {
     if (after.length <= before.length) return null
     let head = 0
     while (head < before.length && before[head] === after[head]) head += 1
     let tail = 0
     while (tail < before.length - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail += 1
-    if (head + tail !== before.length) return null
-    const inserted = after.slice(head, after.length - tail)
-    return /^,\s*'claimsReconciliation\.read'$|^'?,\s*'claimsReconciliation\.read$|^\s*\|\s*'CLAIMS_EXCHANGE_RECONCILIATION_EVENT'$/.test(inserted) ? inserted : null
+    return head + tail === before.length ? after.slice(head, after.length - tail) : null
+  }
+  const inlineInsertion = (before: string, after: string) => {
+    const inserted = insertedSpan(before, after)
+    return inserted !== null && /^,\s*'claimsReconciliation\.read'$|^'?,\s*'claimsReconciliation\.read$|^\s*\|\s*'CLAIMS_EXCHANGE_RECONCILIATION_EVENT'$/.test(inserted) ? inserted : null
   }
   const inlineInsertions: string[] = []
   const realRemovals = (p: string) => {
@@ -1127,7 +1130,12 @@ async function main() {
   const notAdditive = EXTENSION_POINTS.filter((p) => !['backend/package.json', 'backend/src/scripts/verify-migration-replay.ts', 'tools/regression/pr-suite.txt'].includes(p)).filter((p) => realRemovals(p).length > 0)
   const REPLAY_SCRIPT = 'backend/src/scripts/verify-migration-replay.ts'
   const replayRemoved = removed(REPLAY_SCRIPT)
-  const replayChangeOk = replayRemoved.length === 1 && added(REPLAY_SCRIPT).some((l) => l.startsWith(replayRemoved[0].replace(/\)+,?\s*$/, '')) && l.includes('!/^claims_exchange_reconciliation_/.test(table)'))
+  // Two catalog filters of the replay script name every claim table and every case table; each gains one term that leaves
+  // out A9.8's own tables (verified by A9.8's own block) and changes in nothing else.
+  const REPLAY_FILTERS = [' && table !== \'claims_exchange_reconciliation_cases\'', ' && !/^claims_exchange_reconciliation_/.test(table)']
+  const replayAdded = added(REPLAY_SCRIPT)
+  const replaySpans = replayRemoved.map((line) => replayAdded.map((l) => insertedSpan(line, l)).find((span) => span !== null && REPLAY_FILTERS.includes(span)) ?? 'NOT AN A9.8 FILTER TERM')
+  const replayChangeOk = sameSet(replaySpans, REPLAY_FILTERS) && replaySpans.length === 2
   const pkgHead = JSON.parse(committedText('backend/package.json') || '{}')
   const pkgMain = JSON.parse(committedText('backend/package.json', 'origin/main') || '{}')
   const scriptsAdded = Object.keys(pkgHead.scripts ?? {}).filter((k) => !(k in (pkgMain.scripts ?? {})))
@@ -2360,6 +2368,8 @@ async function main() {
   hold100.release()
   const answer100 = await opening100
   clearConcurrencyProbes()
+  // The same outage inside this process: a new opening and a case read, each on a connection that is refused.
+  const downHere = [await openReconciliationCase(idOf(ABULK), {}, RA.id), await getReconciliationCase(M.caseId)].map((r) => (r.ok ? 'ANSWERED' : r.code))
   const down100 = [await caseHttp(M.caseId), await openHttp(ABULK), await get(queuePath(FS.id))]
   const downHealth = await health()
   const started = spawnSync('docker', ['start', dbContainer], { encoding: 'utf8' }).status === 0
@@ -2375,9 +2385,9 @@ async function main() {
   check(
     'T100',
     'Outage: operational error, no conclusion',
-    stopped && downReady && downHealth === 200 && /^CLAIMS_RECONCILIATION_(UNAVAILABLE|CONFLICT)/.test(answer100) && down100.every((r) => r.status >= 500 && r.status < 600 && !rawError(r.body) && !r.body?.caseId) && started && recovered && same(after100, before100) && none100 &&
+    stopped && downReady && downHealth === 200 && /^CLAIMS_RECONCILIATION_(UNAVAILABLE|CONFLICT)/.test(answer100) && downHere.every((code) => code === 'CLAIMS_RECONCILIATION_UNAVAILABLE') && down100.every((r) => r.status >= 500 && r.status < 600 && !rawError(r.body) && !r.body?.caseId) && started && recovered && same(after100, before100) && none100 &&
       (await openedExactly(again100, ABULK, 'REFERRED_UNRESOLVED', 'MIXED_BOUND_SIGNALS', [250, 200, 50])) && stable(reread100.body) === stable(read100.body),
-    `the database was stopped while ABULK's 250-record checkpoint was being opened: the answer was ${answer100}, and over HTTP ${down100.map(httpVerdict).join(', ')}, with no case, digest or database text; restored, nothing had been written, the same opening then recorded all 250 records (${httpVerdict(again100)}), and AUNK's case reads as before (register change to T100)`,
+    `the database was stopped while ABULK's 250-record checkpoint was being opened: the answer was ${answer100}, a new opening and a case read during the outage answered ${downHere.join(' and ')}, and over HTTP ${down100.map(httpVerdict).join(', ')}, with no case, digest or database text; restored, nothing had been written, the same opening then recorded all 250 records (${httpVerdict(again100)}), and AUNK's case reads as before (register change to T100)`,
   )
   warningPhase = 'A9.8 operations'
 

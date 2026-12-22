@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { inboundSignals, type InboundEvidenceDto, type InboundSignal } from '../claims-exchange-inbound/inbound.types.ts'
 import type { OutboxIntentView } from '../claims-exchange-outbox/outbox.types.ts'
 import { attemptStates, type AttemptView } from '../claims-exchange-transport/transport.types.ts'
-import { classifyEvidence, isSignal, openReasonOf } from './reconciliation.policy.ts'
+import { classifyEvidence, isDatabaseUnavailable, isSignal, openReasonOf } from './reconciliation.policy.ts'
 import { assembleCheckpoint, readEveryPage, scopeOfAttempt, snapshotSha256, type EvidencePageSource, type SnapshotSource } from './reconciliation.snapshot.ts'
 
 const uuid = (n: number, prefix = '00000000') => `${prefix}-0000-4000-8000-${n.toString(16).padStart(12, '0')}`
@@ -85,6 +85,34 @@ describe('A9.8 classification and admission (C1, D02)', () => {
         assert.equal(openReasonOf(state, category), expected, `${state} ${category}`)
       }
     }
+  })
+})
+
+describe('A9.8 database unavailability (T100)', () => {
+  const coded = (code: string, message = '') => Object.assign(new Error(message), { code })
+  test('every shape of a lost or refused connection is recognized, on the error or its cause', () => {
+    const shapes: unknown[] = [
+      new Error('Client has encountered a connection error and is not queryable'),
+      new Error('Connection terminated unexpectedly'),
+      coded('ECONNREFUSED'),
+      coded('P1001'),
+      coded('P2028', 'Transaction API error'),
+      new Error('driver', { cause: { kind: 'DatabaseNotReachable' } }),
+      new Error('driver', { cause: { originalCode: '57P01' } }),
+      new Error('outer', { cause: new Error('middle', { cause: coded('ECONNRESET') }) }),
+    ]
+    for (const shape of shapes) assert.equal(isDatabaseUnavailable(shape), true, String(shape))
+  })
+  test('a refusal, a constraint, a conflict or any other error is never called an outage', () => {
+    const others: unknown[] = [
+      null, undefined, 'ECONNREFUSED', new Error('boom'), coded('P2002'), coded('P2034'), coded('23505'), coded('55P03'),
+      new Error('claims_exchange_reconciliation_transition: refused'),
+      new Error('driver', { cause: { kind: 'TransactionWriteConflict', originalCode: '40001' } }),
+    ]
+    for (const other of others) assert.equal(isDatabaseUnavailable(other), false, String(other))
+    const cyclic = new Error('cyclic')
+    cyclic.cause = cyclic
+    assert.equal(isDatabaseUnavailable(cyclic), false)
   })
 })
 

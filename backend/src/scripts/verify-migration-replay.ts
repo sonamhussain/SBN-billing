@@ -1276,7 +1276,8 @@ async function main() {
         actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
       )
     }
-    const caseTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /(^|_)cases?(_|$)/.test(table)))].sort()
+    // The A9.8 claims-exchange reconciliation cases are not A7.4 evidence cases; their own block below owns them.
+    const caseTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /(^|_)cases?(_|$)/.test(table) && table !== 'claims_exchange_reconciliation_cases'))].sort()
     check(
       'the A7.4 tables are exactly evidence_case_entries and evidence_case_snapshots after a clean replay',
       JSON.stringify(caseTables) === JSON.stringify(['evidence_case_entries', 'evidence_case_snapshots']),
