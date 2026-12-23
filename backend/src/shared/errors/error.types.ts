@@ -328,6 +328,11 @@ export const apiErrorCodes = [
   'CLAIMS_RECONCILIATION_CONFLICT',
   'CLAIMS_RECONCILIATION_INTEGRITY',
   'CLAIMS_RECONCILIATION_UNAVAILABLE',
+  // A9.9 (A9-REMIT-EVIDENCE-1): a message identity already recorded with other content, or a write that could not be
+  // recorded safely; an inconsistent freeze, attempt, intent, source or stored row; a database failure, with no conclusion.
+  'CLAIMS_REMITTANCE_CONFLICT',
+  'CLAIMS_REMITTANCE_INTEGRITY',
+  'CLAIMS_REMITTANCE_UNAVAILABLE',
 ] as const
 
 export type ApiErrorCode = (typeof apiErrorCodes)[number]

@@ -653,9 +653,10 @@ async function main() {
     // So are the two A9.6 claims-exchange transport tables, owned and verified by their own block below.
     // So are the two A9.7 claims-exchange inbound tables, owned and verified by their own block below.
     // So are the two A9.8 claims-exchange reconciliation tables, owned and verified by their own block below.
+    // So are the two A9.9 claims-exchange remittance evidence tables, owned and verified by their own block below.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table) && !/^claims_exchange_reconciliation_/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table) && !/^claims_exchange_reconciliation_/.test(table) && !/^claims_exchange_remittance_/.test(table)),
       ),
     ].sort()
     check(
@@ -1085,7 +1086,7 @@ async function main() {
       revenueColumns.length === a71Columns.length && revenueColumns.every((column) => a71Columns.includes(column)),
       revenueColumns.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : revenueColumns.filter((column) => !a71Columns.includes(column)).join(', '),
     )
-    const revenueTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /revenue|remittance|payment|receivable|adjudicat|denial|settlement|posting/.test(table)))].sort()
+    const revenueTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /revenue|remittance|payment|receivable|adjudicat|denial|settlement|posting/.test(table) && !/^claims_exchange_remittance_/.test(table)))].sort()
     check(
       'the A7.1 tables are exactly revenue_source_evidence after a clean replay',
       JSON.stringify(revenueTables) === JSON.stringify(['revenue_source_evidence']),
@@ -2319,6 +2320,87 @@ async function main() {
       'the A9.8 tables are exactly claims_exchange_reconciliation_cases and claims_exchange_reconciliation_events after a clean replay',
       JSON.stringify(a98Created) === JSON.stringify(['claims_exchange_reconciliation_cases', 'claims_exchange_reconciliation_events']) && JSON.stringify(reconTables) === JSON.stringify(a98Created),
       reconTables.join(', '),
+    )
+
+    // A9.9 — two append-only claims-exchange remittance evidence tables: one immutable envelope for one exact message of the
+    // internal synthetic source, and its one interpretation. CHECKs hold the source, the bounds, the digests and the closed
+    // result matrix; UNIQUE indexes hold one envelope per organization, source and message and one interpretation per
+    // envelope and contract; insert guards hold database time, the A6.7 freeze, the A9.5 and A9.6 identity, BEGIN_INVOCATION,
+    // the acting membership and its grant, and the reference its own digest gives; a deferred constraint trigger refuses an
+    // envelope committed without its interpretation; a write-boundary trigger sorts first on both tables; both are
+    // append-only and cannot be truncated; every key is ON DELETE RESTRICT.
+    for (const trigger of [
+      'claims_exchange_remittance_envelopes_0_write_boundary_trg',
+      'claims_exchange_remittance_envelopes_insert_guard_trg',
+      'claims_exchange_remittance_envelopes_interpreted_trg',
+      'claims_exchange_remittance_envelopes_append_only_trg',
+      'claims_exchange_remittance_envelopes_no_truncate_trg',
+      'claims_exchange_remittance_interpretations_0_write_boundary_trg',
+      'claims_exchange_remittance_interpretations_insert_guard_trg',
+      'claims_exchange_remittance_interpretations_append_only_trg',
+      'claims_exchange_remittance_interpretations_no_truncate_trg',
+    ]) {
+      check(`${trigger} is present after a clean replay`, replay.triggers.some((line) => line.endsWith(`:${trigger}`)))
+    }
+    for (const name of [
+      'claims_exchange_remittance_envelopes_pkey',
+      'claims_exchange_remittance_envelopes_source_check',
+      'claims_exchange_remittance_envelopes_bounds_check',
+      'claims_exchange_remittance_envelopes_organization_id_fkey',
+      'claims_exchange_remittance_envelopes_facility_id_fkey',
+      'claims_exchange_remittance_envelopes_submission_id_fkey',
+      'claims_exchange_remittance_envelopes_attempt_scope_fkey',
+      'claims_exchange_remittance_envelopes_actor_user_id_fkey',
+      'claims_exchange_remittance_envelopes_actor_membership_id_fkey',
+      'claims_exchange_remittance_interpretations_pkey',
+      'claims_exchange_remittance_interpretations_contract_check',
+      'claims_exchange_remittance_interpretations_matrix_check',
+      'claims_exchange_remittance_interpretations_envelope_scope_fkey',
+    ]) {
+      const line = replay.constraints.find((candidate) => candidate.includes(`:${name}:`)) ?? ''
+      check(`${name} is present after a clean replay`, line !== '' && (!name.endsWith('_fkey') || line.includes('ON DELETE RESTRICT')), line.slice(0, 160))
+    }
+    const remitSource = replay.constraints.find((line) => line.includes('claims_exchange_remittance_envelopes_source_check')) ?? ''
+    const remitBounds = replay.constraints.find((line) => line.includes('claims_exchange_remittance_envelopes_bounds_check')) ?? ''
+    const remitContract = replay.constraints.find((line) => line.includes('claims_exchange_remittance_interpretations_contract_check')) ?? ''
+    const remitMatrix = replay.constraints.find((line) => line.includes('claims_exchange_remittance_interpretations_matrix_check')) ?? ''
+    check(
+      'the A9.9 CHECKs pin the one synthetic source, 8192 bytes, 25 items, A9-REMIT-EVIDENCE-1 and the closed result matrix, with no paid, denied, allowed, settled, posted or accepted code, after a clean replay',
+      ["'SBN-SYN-REMIT-01'", "'SBN-SYN-REMIT-1'", "'INTERNAL_SYNTHETIC'"].every((value) => remitSource.includes(value)) && remitBounds.includes('8192') && remitBounds.includes('25') && remitContract.includes("'A9-REMIT-EVIDENCE-1'") &&
+        ['SYNTHETIC_LINKED_ONLY', 'QUARANTINED', 'UNSUPPORTED_FORMAT', 'LINE_REFERENCE_GAP', 'ATTEMPT_NOT_FOUND', 'SUBMISSION_MISMATCH', 'ATTEMPT_NOT_BEGUN', 'AMBIGUOUS_REFERENCE', 'UNKNOWN_FIXTURE_VERSION'].every((code) => remitMatrix.includes(`'${code}'`)) &&
+        !/'(\w*PAID\w*|PAYMENT\w*|DENIED\w*|DENIAL\w*|ALLOWED\w*|SETTLED\w*|POSTED\w*|ACCEPTED\w*|ADJUDICATED\w*|EXTERNAL_VERIFIED)'/.test(`${remitSource} ${remitContract} ${remitMatrix}`),
+      `${remitSource.slice(0, 120)} | ${remitMatrix.slice(0, 160)}`,
+    )
+    check(
+      'one envelope per organization, source and message, the composite envelope scope and one interpretation per envelope and contract are unique after a clean replay',
+      replay.indexes.some((line) => line.startsWith('claims_exchange_remittance_envelopes_message_key:') && /UNIQUE/i.test(line) && /\(organization_id, source_id, source_message_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_remittance_envelopes_scope_key:') && /UNIQUE/i.test(line) && /\(id, organization_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_remittance_interpretations_contract_key:') && /UNIQUE/i.test(line) && /\(envelope_id, contract_version\)/.test(line)),
+    )
+    const remitExpected: Record<string, string[]> = {
+      claims_exchange_remittance_envelopes: [
+        'id', 'organization_id', 'facility_id', 'source_id', 'source_message_id', 'submission_id', 'attempt_id', 'fixture_contract', 'source_kind',
+        'source_sha256', 'manifest_sha256', 'source_byte_length', 'item_count', 'actor_user_id', 'actor_membership_id', 'recorded_at',
+      ],
+      claims_exchange_remittance_interpretations: [
+        'id', 'envelope_id', 'organization_id', 'contract_version', 'binding_status', 'reason_code', 'source_checkpoint_sha256', 'handoff_reference', 'recorded_at',
+      ],
+    }
+    for (const [table, expected] of Object.entries(remitExpected)) {
+      const actual = replay.columns.filter((line) => line.startsWith(`${table}.`)).map((line) => line.slice(table.length + 1).split(':')[0])
+      check(
+        `${table} carries exactly its ${expected.length} A9.9 columns, with no amount, currency, line, balance, paid, denied, posting, latest, payer or external transaction column, after a clean replay`,
+        actual.length === expected.length && actual.every((column) => expected.includes(column)),
+        actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
+      )
+    }
+    // The tables the A9.9 migration itself creates, read from its committed file, and each must exist after the replay.
+    const a99Created = [...readFileSync(new URL('../../prisma/migrations/20261224090000_a9_9_claims_exchange_remittance/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
+    const remitTables = a99Created.filter((table) => replayedTables.has(table))
+    check(
+      'the A9.9 tables are exactly claims_exchange_remittance_envelopes and claims_exchange_remittance_interpretations after a clean replay',
+      JSON.stringify(a99Created) === JSON.stringify(['claims_exchange_remittance_envelopes', 'claims_exchange_remittance_interpretations']) && JSON.stringify(remitTables) === JSON.stringify(a99Created),
+      remitTables.join(', '),
     )
 
     // CRG-01 FINAL Checkpoint A — five append-only CRG-owned tables beside the reused A3 reference-dataset model:

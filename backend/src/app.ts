@@ -114,6 +114,7 @@ import { outboxIntentRouter, outboxSubmissionRouter } from './modules/claims-exc
 import { transportAttemptRouter, transportIntentRouter } from './modules/claims-exchange-transport/transport.route.ts'
 import { inboundAttemptRouter } from './modules/claims-exchange-inbound/inbound.route.ts'
 import { reconciliationAttemptRouter, reconciliationCaseRouter, reconciliationQueueRouter } from './modules/claims-exchange-reconciliation/reconciliation.route.ts'
+import { remittanceEvidenceRouter, submissionRemittanceRouter } from './modules/claims-exchange-remittance/remittance.route.ts'
 
 export const app = express()
 
@@ -497,6 +498,12 @@ app.use('/api/claim-transport-attempts', inboundAttemptRouter)
 app.use('/api/claim-transport-attempts', reconciliationAttemptRouter)
 app.use('/api/claim-reconciliation-cases', reconciliationCaseRouter)
 app.use('/api/facilities', reconciliationQueueRouter)
+// A9.9 - stage one registered synthetic fixture for one frozen submission, and read the recorded evidence and its
+// reference-only A7 handoff (A9-REMIT-EVIDENCE-1, A9-REMIT-HANDOFF-1). Metadata only: there is no upload, webhook, import,
+// payment, posting or adjudication route; externalAuthority, payerAdjudication and paymentStatus are NOT_ESTABLISHED and
+// paymentPostingAuthorized is false on every answer.
+app.use('/api/claim-submissions', submissionRemittanceRouter)
+app.use('/api/remittance-evidence', remittanceEvidenceRouter)
 
 // A1.8 — LAST
 app.use('/api', apiNotFoundHandler)

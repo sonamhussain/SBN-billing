@@ -50,6 +50,7 @@ model Organization {
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
   claimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]
   claimsExchangeReconciliationCases ClaimsExchangeReconciliationCase[]
+  claimsExchangeRemittanceEnvelopes ClaimsExchangeRemittanceEnvelope[]
 
   @@map("organizations")
 }
@@ -322,6 +323,7 @@ model Facility {
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
   claimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]
   claimsExchangeReconciliationCases ClaimsExchangeReconciliationCase[]
+  claimsExchangeRemittanceEnvelopes ClaimsExchangeRemittanceEnvelope[]
 
   @@index([organizationId])
   @@map("facilities")
@@ -1132,6 +1134,7 @@ model User {
   claimsExchangeTransportEventsActed      ClaimsExchangeTransportEvent[]   @relation("ClaimsExchangeTransportEventActor")
   claimsExchangeInboundEnvelopesRecorded  ClaimsExchangeInboundEnvelope[]  @relation("ClaimsExchangeInboundEnvelopeRecordedBy")
   claimsExchangeReconciliationEventsActed ClaimsExchangeReconciliationEvent[] @relation("ClaimsExchangeReconciliationEventActor")
+  claimsExchangeRemittanceEnvelopesRecorded ClaimsExchangeRemittanceEnvelope[] @relation("ClaimsExchangeRemittanceEnvelopeActor")
   @@unique([email])
   @@map("user")
 }
@@ -1214,6 +1217,7 @@ model OrganizationMembership {
   recordedClaimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]  @relation("ClaimsExchangeInboundEnvelopeRecordedByMembership")
   openedClaimsExchangeReconciliationCases ClaimsExchangeReconciliationCase[] @relation("ClaimsExchangeReconciliationCaseOpenedByMembership")
   claimsExchangeReconciliationEventsActed ClaimsExchangeReconciliationEvent[] @relation("ClaimsExchangeReconciliationEventActorMembership")
+  recordedClaimsExchangeRemittanceEnvelopes ClaimsExchangeRemittanceEnvelope[] @relation("ClaimsExchangeRemittanceEnvelopeActorMembership")
 
   @@unique([organizationId, userId])
   @@index([userId])
@@ -2247,6 +2251,7 @@ model ClaimFreeze {
   lifecycleEvents  ClaimFreezeLifecycleEvent[]
   claimsExchangeOutboxIntents ClaimsExchangeOutboxIntent[]
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
+  claimsExchangeRemittanceEnvelopes ClaimsExchangeRemittanceEnvelope[]
   correctedBy      ClaimCorrectionLink?        @relation("ClaimCorrectionPrior")
   corrects         ClaimCorrectionLink?        @relation("ClaimCorrectionCorrected")
   revenueSourceEvidence RevenueSourceEvidence[]
@@ -3268,6 +3273,7 @@ model ClaimsExchangeTransportAttempt {
   recordedByMembership OrganizationMembership         @relation("ClaimsExchangeTransportAttemptRecordedByMembership", fields: [recordedByMembershipId], references: [id], onDelete: Restrict, map: "claims_exchange_transport_attempts_recorded_by_membership__fkey")
   events               ClaimsExchangeTransportEvent[]
   reconciliationCases  ClaimsExchangeReconciliationCase[]
+  remittanceEnvelopes  ClaimsExchangeRemittanceEnvelope[]
 
   @@unique([id, organizationId, facilityId], map: "claims_exchange_transport_attempts_scope_key")
   @@index([outboxIntentId, organizationId], map: "claims_exchange_transport_attempts_intent_scope_idx")
@@ -3438,4 +3444,63 @@ model ClaimsExchangeReconciliationEvent {
   @@index([actorUserId])
   @@index([actorMembershipId])
   @@map("claims_exchange_reconciliation_events")
+}
+
+/// A9.9 — Remittance Evidence Intake & A7 Handoff (A9-REMIT-EVIDENCE-1). One immutable envelope for one exact message of the
+/// internal synthetic source, by identity and digest: never the bytes, an amount, a currency or a line. attempt_id is set
+/// only when linked. Append-only (SQL triggers); inserted only by the sbn_claims_remittance_writer login. Never a payment.
+model ClaimsExchangeRemittanceEnvelope {
+  id                String   @id @default(uuid()) @db.Uuid
+  organizationId    String   @map("organization_id") @db.Uuid
+  facilityId        String   @map("facility_id") @db.Uuid
+  sourceId          String   @map("source_id") @db.Text
+  sourceMessageId   String   @map("source_message_id") @db.Text
+  submissionId      String   @map("submission_id") @db.Uuid
+  attemptId         String?  @map("attempt_id") @db.Uuid
+  fixtureContract   String   @map("fixture_contract") @db.Text
+  sourceKind        String   @map("source_kind") @db.Text
+  sourceSha256      String   @map("source_sha256") @db.Char(64)
+  manifestSha256    String   @map("manifest_sha256") @db.Char(64)
+  sourceByteLength  Int      @map("source_byte_length")
+  itemCount         Int      @map("item_count")
+  actorUserId       String   @map("actor_user_id") @db.Uuid
+  actorMembershipId String   @map("actor_membership_id") @db.Uuid
+  recordedAt        DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  organization    Organization                             @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  facility        Facility                                 @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  submission      ClaimFreeze                              @relation(fields: [submissionId], references: [id], onDelete: Restrict)
+  attempt         ClaimsExchangeTransportAttempt?          @relation(fields: [attemptId, organizationId, facilityId], references: [id, organizationId, facilityId], onDelete: Restrict, map: "claims_exchange_remittance_envelopes_attempt_scope_fkey")
+  actor           User                                     @relation("ClaimsExchangeRemittanceEnvelopeActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorMembership OrganizationMembership                   @relation("ClaimsExchangeRemittanceEnvelopeActorMembership", fields: [actorMembershipId], references: [id], onDelete: Restrict)
+  interpretations ClaimsExchangeRemittanceInterpretation[]
+
+  @@unique([organizationId, sourceId, sourceMessageId], map: "claims_exchange_remittance_envelopes_message_key")
+  @@unique([id, organizationId], map: "claims_exchange_remittance_envelopes_scope_key")
+  @@index([submissionId, recordedAt, id], map: "claims_exchange_remittance_envelopes_submission_idx")
+  @@index([attemptId, organizationId, facilityId], map: "claims_exchange_remittance_envelopes_attempt_scope_idx")
+  @@index([facilityId])
+  @@index([actorUserId])
+  @@index([actorMembershipId])
+  @@map("claims_exchange_remittance_envelopes")
+}
+
+/// A9.9 — the one interpretation of an envelope: its binding status, a controlled source limitation, the SHA-256 checkpoint
+/// of the owner facts and, when linked, the A7-compatible reference. Append-only.
+model ClaimsExchangeRemittanceInterpretation {
+  id                     String   @id @default(uuid()) @db.Uuid
+  envelopeId             String   @map("envelope_id") @db.Uuid
+  organizationId         String   @map("organization_id") @db.Uuid
+  contractVersion        String   @map("contract_version") @db.Text
+  bindingStatus          String   @map("binding_status") @db.Text
+  reasonCode             String?  @map("reason_code") @db.Text
+  sourceCheckpointSha256 String   @map("source_checkpoint_sha256") @db.Char(64)
+  handoffReference       String?  @map("handoff_reference") @db.Text
+  recordedAt             DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  envelope ClaimsExchangeRemittanceEnvelope @relation(fields: [envelopeId, organizationId], references: [id, organizationId], onDelete: Restrict, map: "claims_exchange_remittance_interpretations_envelope_scope_fkey")
+
+  @@unique([envelopeId, contractVersion], map: "claims_exchange_remittance_interpretations_contract_key")
+  @@index([envelopeId, organizationId], map: "claims_exchange_remittance_interpretations_envelope_scope_idx")
+  @@map("claims_exchange_remittance_interpretations")
 }
