@@ -206,13 +206,13 @@ CREATE FUNCTION claims_exchange_remittance_freeze_matches(
   payload text, manifest text, seal text, submission_contract text, payload_schema text)
 RETURNS boolean AS $$
 DECLARE
-  freeze RECORD;
+  submission_row RECORD;
   frozen RECORD;
 BEGIN
   SELECT f."claim_id", f."submission_contract_version", f."payload_schema_version", f."canonical_payload_bytes",
          f."payload_sha256"::text AS payload_sha256, m."manifest_bytes", m."manifest_sha256"::text AS manifest_sha256,
          m."package_seal_sha256"::text AS package_seal_sha256, p."organization_id" AS claim_organization
-    INTO freeze
+    INTO submission_row
   FROM "claim_freezes" f
   JOIN "claim_freeze_evidence_manifests" m ON m."claim_submission_id" = f."id"
   JOIN "claims" c ON c."id" = f."claim_id"
@@ -223,20 +223,20 @@ BEGIN
     RETURN false;
   END IF;
   BEGIN
-    SELECT * INTO frozen FROM claims_exchange_outbox_frozen_header(freeze."canonical_payload_bytes");
+    SELECT * INTO frozen FROM claims_exchange_outbox_frozen_header(submission_row."canonical_payload_bytes");
   EXCEPTION WHEN check_violation THEN
     RETURN false;
   END;
   RETURN COALESCE(
-    freeze."claim_id" = claim
-    AND freeze.claim_organization = organization
+    submission_row."claim_id" = claim
+    AND submission_row.claim_organization = organization
     AND frozen.facility_id = facility
     AND EXISTS (SELECT 1 FROM "facilities" x WHERE x."id" = facility AND x."organization_id" = organization)
-    AND freeze.payload_sha256 = payload AND encode(sha256(freeze."canonical_payload_bytes"), 'hex') = payload
-    AND freeze.manifest_sha256 = manifest AND encode(sha256(freeze."manifest_bytes"), 'hex') = manifest
-    AND freeze.package_seal_sha256 = seal
-    AND freeze."submission_contract_version" = submission_contract
-    AND freeze."payload_schema_version" = payload_schema AND frozen.schema_version = payload_schema
+    AND submission_row.payload_sha256 = payload AND encode(sha256(submission_row."canonical_payload_bytes"), 'hex') = payload
+    AND submission_row.manifest_sha256 = manifest AND encode(sha256(submission_row."manifest_bytes"), 'hex') = manifest
+    AND submission_row.package_seal_sha256 = seal
+    AND submission_row."submission_contract_version" = submission_contract
+    AND submission_row."payload_schema_version" = payload_schema AND frozen.schema_version = payload_schema
     AND ((submission_contract = 'A6-SUBMISSION-1' AND payload_schema = 'A6-PAYLOAD-1')
       OR (submission_contract = 'A6-SUBMISSION-2' AND payload_schema = 'A6-PAYLOAD-2')),
     false);
@@ -294,26 +294,26 @@ CREATE TRIGGER claims_exchange_remittance_interpretations_0_write_boundary_trg
 CREATE FUNCTION claims_exchange_remittance_envelopes_insert_guard()
 RETURNS TRIGGER AS $$
 DECLARE
-  freeze RECORD;
+  submission_row RECORD;
 BEGIN
   IF NEW."recorded_at" IS DISTINCT FROM now() THEN
     RAISE EXCEPTION 'claims_exchange_remittance_time: an envelope is recorded at the database''s own time'
       USING ERRCODE = 'check_violation';
   END IF;
   SELECT f."claim_id", f."submission_contract_version", f."payload_schema_version", f."payload_sha256", m."manifest_sha256", m."package_seal_sha256"
-    INTO freeze
+    INTO submission_row
   FROM "claim_freezes" f JOIN "claim_freeze_evidence_manifests" m ON m."claim_submission_id" = f."id"
   WHERE f."id" = NEW."submission_id";
   IF NOT FOUND THEN
     RAISE EXCEPTION 'claims_exchange_remittance_freeze: an envelope names an intact frozen submission of its organization and frozen facility'
       USING ERRCODE = 'check_violation';
   END IF;
-  PERFORM 1 FROM "claims" WHERE "id" = freeze."claim_id" FOR UPDATE;
+  PERFORM 1 FROM "claims" WHERE "id" = submission_row."claim_id" FOR UPDATE;
   PERFORM 1 FROM "facilities" WHERE "id" = NEW."facility_id" FOR UPDATE;
   IF NOT claims_exchange_remittance_freeze_matches(
-    NEW."submission_id", freeze."claim_id", NEW."organization_id", NEW."facility_id",
-    freeze."payload_sha256"::text, freeze."manifest_sha256"::text, freeze."package_seal_sha256"::text,
-    freeze."submission_contract_version", freeze."payload_schema_version") THEN
+    NEW."submission_id", submission_row."claim_id", NEW."organization_id", NEW."facility_id",
+    submission_row."payload_sha256"::text, submission_row."manifest_sha256"::text, submission_row."package_seal_sha256"::text,
+    submission_row."submission_contract_version", submission_row."payload_schema_version") THEN
     RAISE EXCEPTION 'claims_exchange_remittance_freeze: an envelope names an intact frozen submission of its organization and frozen facility'
       USING ERRCODE = 'check_violation';
   END IF;
@@ -331,12 +331,12 @@ BEGIN
     WHERE a."id" = NEW."attempt_id"
       AND a."organization_id" = NEW."organization_id" AND i."organization_id" = NEW."organization_id"
       AND a."facility_id" = NEW."facility_id" AND i."facility_id" = NEW."facility_id"
-      AND a."claim_id" = freeze."claim_id" AND i."claim_id" = freeze."claim_id"
+      AND a."claim_id" = submission_row."claim_id" AND i."claim_id" = submission_row."claim_id"
       AND a."submission_id" = NEW."submission_id" AND i."submission_id" = NEW."submission_id"
-      AND a."payload_sha256" = freeze."payload_sha256" AND i."payload_sha256" = freeze."payload_sha256"
-      AND a."manifest_sha256" = freeze."manifest_sha256" AND i."manifest_sha256" = freeze."manifest_sha256"
-      AND a."package_seal_sha256" = freeze."package_seal_sha256" AND i."package_seal_sha256" = freeze."package_seal_sha256"
-      AND i."submission_contract" = freeze."submission_contract_version" AND i."payload_schema" = freeze."payload_schema_version"
+      AND a."payload_sha256" = submission_row."payload_sha256" AND i."payload_sha256" = submission_row."payload_sha256"
+      AND a."manifest_sha256" = submission_row."manifest_sha256" AND i."manifest_sha256" = submission_row."manifest_sha256"
+      AND a."package_seal_sha256" = submission_row."package_seal_sha256" AND i."package_seal_sha256" = submission_row."package_seal_sha256"
+      AND i."submission_contract" = submission_row."submission_contract_version" AND i."payload_schema" = submission_row."payload_schema_version"
       AND a."profile_version_id" = i."profile_version_id" AND a."profile_fingerprint_sha256" = i."profile_fingerprint_sha256"
       AND a."release_event_id" = i."release_event_id" AND a."correction_lineage_digest" = i."correction_lineage_digest"
       AND a."route_type" = 'CONTROLLED_SYNTHETIC' AND i."route_type" = 'CONTROLLED_SYNTHETIC'
