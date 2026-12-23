@@ -231,7 +231,8 @@ nothing written.
 6. **CI provisioning in this branch**, as for A9.8.
 7. **Nested regression.** Every original nested FAIL line is kept verbatim, categorized and re-proved, as in A9.8. The
    words fixed by the package make some earlier catalog and permission scans report A9.9 for the first time. No earlier
-   suite is changed and nothing is renamed.
+   suite is changed and nothing is renamed. A6.4 keeps no raw log of its own, so A9.9 also runs A6.4 once itself and reads
+   its complete lines, and A6.3's as A6.4 prints them.
 
 ## Boundaries and non-claims
 

@@ -41,7 +41,7 @@ export type ProofKind =
   | 'crg-v1'
   | 'crg-patterns'
   | 'merged-package'
-  | 'staging-caller'
+  | 'permission-scan' | 'app-lines' | 'staging-caller'
   | 'fk-truncate'
   | 'owner-clause'
   | 'aggregate'
@@ -78,6 +78,8 @@ export const PROOF_TEXT: Record<ProofKind, string> = {
   'crg-v1': 'BRANCH: the CRG-01 register still states FINAL v2.0 supersedes v1.0, no v1 table exists and the module holds no v1 term',
   'crg-patterns': "SCOPE: for each of the four bundled A7 patterns CRG-G08 reviews, the live tables it matches among the tables added since the A9.4 merge are only the approved A9.5–A9.8 and A9.9 tables",
   'merged-package': "BRANCH: the historical package's own register and migration were added on its own branch, which is merged on main and an ancestor of HEAD, and both are byte-identical at HEAD; on this branch they are main's, so a commit adding them is absent by design",
+  'permission-scan': "SCOPE: every permission of main is unchanged, and the codes the check's own pattern finds among all permissions are exactly A9.9's two approved ones, whose name the package fixes",
+  'app-lines': "SCOPE: the module the check reads is byte-identical to main and the line states 0 matches in it; app.ts loses no line and gains only A9.9's import and mounts, none of which matches the check's own pattern of that package's lines",
   'staging-caller': "SCOPE: A9.7's module is byte-identical to main; outside its service and its own harness the only code naming its internal staging function is the A9.8 acceptance harness (byte-identical to main) and the A9.9 acceptance harness, which stage the synthetic evidence their checks read; no production file, route or job calls it",
   'fk-truncate': "SCOPE: TRUNCATE of the A9.5 tables is still refused; where it is refused by PostgreSQL's foreign-key rule (0A000) instead of the A9.5 guard (23001 naming its own table), the only tables holding a foreign key into the A9.5 tables are the approved A9.6 tables (on main), and every foreign key into the A9.6 tables is A9.7's or A9.8's (on main) or A9.9's own (catalog)",
   'owner-clause': "SCOPE: every path the line lists is a changed A9.9 allowlist path, and every other clause (the last may be cut) names an earlier owner change that is on main: that owner's directory is byte-identical at HEAD and main and still holds the export the clause names; a line its parents cut inside 'changed: ' is judged on the same facts",
@@ -89,9 +91,9 @@ export const PROOF_TEXT: Record<ProofKind, string> = {
 const RULE_SPEC: Record<string, Record<string, string>> = {
   // A9.8's own branch, HEAD, scope and aggregate checks on this branch: T004 the A9.9 module, T005 its register's first
   // commit, T006/T125/T127 its branch and HEAD, T007 the A9.9 tables in the working database, T008 the A9.9 paths outside
-  // its allowlist, T119/T126/T129 the nested failures it cannot re-prove against its own facts (re-proved here against
+  // its allowlist, T089 the A9.9 lines in app.ts, T119/T126/T129 the nested failures it cannot re-prove against its own facts (re-proved here against
   // A9.9's) and, in T126, the contract registry, T130 its PR.
-  'A9.8': { 'SCOPE new-module': 'T004', 'BRANCH merged-package': 'T005', 'HEAD head': 'T006 T125 T127', 'SCOPE migration+tables': 'T007', 'SCOPE diff': 'T008', 'AGGREGATE aggregate': 'T119 T129', 'AGGREGATE aggregate+contract': 'T126', 'HEAD pr': 'T130' },
+  'A9.8': { 'SCOPE new-module': 'T004', 'BRANCH merged-package': 'T005', 'HEAD head': 'T006 T125 T127', 'SCOPE migration+tables': 'T007', 'SCOPE diff': 'T008', 'SCOPE app-lines': 'T089', 'AGGREGATE aggregate': 'T119 T129', 'AGGREGATE aggregate+contract': 'T126', 'HEAD pr': 'T130' },
   // A9.7's own: T005 its register's first commit, T006/T123/T128 its branch and HEAD, T007 the A9.8 and A9.9 tables in the
   // working database, T009 the A9.9 paths outside its allowlist, T010 the A9.9 module, T020/T089 the later harnesses
   // staging synthetic evidence through its internal call, T095/T100 the A9.8 tables it states do not exist yet, T124/T126
@@ -105,7 +107,7 @@ const RULE_SPEC: Record<string, Record<string, string>> = {
   'A9.5': { 'BRANCH merged-package': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'SCOPE fk-truncate': 'T069', 'AGGREGATE aggregate': 'T124 T125', 'HEAD head': 'T127 T128', 'HEAD pr': 'T130' },
   'A9.4': { 'BRANCH gate': 'T006', 'SCOPE diff': 'T007', 'SCOPE contract': 'T008', 'SCOPE migration+tables': 'T009', 'SCOPE tables': 'T086 T105 T106 T128', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T116 T117 T118 T119 T125', 'HEAD head': 'T122 T123', 'HEAD pr': 'T130' },
   'A9.3': { 'BRANCH gate': 'T004', 'SCOPE diff': 'T007', 'SCOPE migration+tables': 'T008', 'SCOPE new-module': 'T010', 'SCOPE tables': 'T097 T113 T114 T115 T116 T117', 'AGGREGATE aggregate': 'T118 T119 T120 T129', 'SCOPE migration': 'T123', 'HEAD head': 'T126 T127', 'HEAD pr': 'T130' },
-  'A9.2': { 'HEAD head': 'T003 T123 T124', 'BRANCH gate': 'T004', 'SCOPE diff': 'T007 T010', 'SCOPE migration+tables': 'T008', 'SCOPE script': 'T009', 'SCOPE route-readers': 'T031', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089', 'SCOPE paths': 'T105 T106', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T117 T118 T119 T127' },
+  'A9.2': { 'HEAD head': 'T003 T123 T124', 'BRANCH gate': 'T004', 'SCOPE diff': 'T007 T010', 'SCOPE migration+tables': 'T008', 'SCOPE script': 'T009', 'SCOPE route-readers': 'T031', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089', 'SCOPE paths': 'T105 T106 T109', 'SCOPE migration': 'T115', 'AGGREGATE aggregate': 'T117 T118 T119 T127' },
   'A9.1': { 'BRANCH gate': 'T005', 'SCOPE diff': 'T007', 'SCOPE migration': 'T008', 'SCOPE tables': 'T081 T082 T083 T084 T085 T086 T087 T088 T089 T098 T099', 'SCOPE tables+paths': 'T100', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T125', 'SCOPE vocab': 'T121', 'HEAD head': 'T122 T124' },
   'A8.10': { 'BRANCH gate': 'T008', 'SCOPE diff': 'T009', 'SCOPE vocab': 'T010', 'SCOPE migration': 'T071', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T110 T111 T112 T113 T114 T124', 'HEAD head': 'T125 T126', 'HEAD head+diff+migration': 'T128' },
   'A8.9': { 'BRANCH gate': 'T001', 'HEAD head': 'T005 T125 T126', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T101 T102 T103 T104 T105 T106 T107 T108 T109 T128', 'SCOPE head+harness-dir': 'T127' },
@@ -125,15 +127,20 @@ const RULE_SPEC: Record<string, Record<string, string>> = {
   'A7.4': { 'BRANCH gate': 'T001', 'HEAD head': 'T002 T130', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T117 T118 T119 T120' },
   'A7.3': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T119 T120', 'HEAD head': 'T130' },
   'A7.2': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T119 T120', 'HEAD head': 'T130' },
-  'A7.1': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T102', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T120', 'HEAD head': 'T130' },
-  'A6.10': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE vocab': 'T007', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T120', 'HEAD head': 'T130' },
-  'A6.9': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T099', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T119 T120', 'HEAD head': 'T130' },
-  'A6.8': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T113 T119 T120', 'HEAD head': 'T130' },
-  'A6.7': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE models': 'T105', 'SCOPE dirs': 'T107', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T118 T120', 'HEAD head': 'T130' },
-  'A6.6': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE migration': 'T006 T009', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T081', 'AGGREGATE aggregate': 'T111', 'HEAD head': 'T120' },
+  'A7.1': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE tables': 'T102', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T120', 'HEAD head': 'T130' },
+  'A6.10': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE vocab': 'T007', 'SCOPE diff': 'T010', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T117 T120', 'HEAD head': 'T130' },
+  'A6.9': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T099', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T116 T119 T120', 'HEAD head': 'T130' },
+  'A6.8': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T115 T119 T120', 'HEAD head': 'T130' },
+  'A6.7': { 'BRANCH gate': 'T001', 'SCOPE migration': 'T004', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE models': 'T105', 'SCOPE dirs': 'T107', 'SCOPE tables': 'T109', 'AGGREGATE aggregate': 'T111 T112 T113 T114 T118 T120', 'HEAD head': 'T130' },
+  'A6.6': { 'BRANCH gate': 'T001', 'SCOPE migration+diff': 'T004', 'SCOPE migration': 'T006 T009', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T081', 'AGGREGATE aggregate': 'T111 T112 T113', 'HEAD head': 'T120' },
   // A6.5 is nested by A6.6 T111, which documents T001, T004, T009, T010 and T120 itself; T081 fails since A9.6, whose
   // two tables are the first to match its 'transport' pattern. Every A6.5 FAIL line is re-proved here all the same.
-  'A6.5': { 'BRANCH gate': 'T001', 'SCOPE migration+tables': 'T004', 'SCOPE owner-clause': 'T009', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T081', 'HEAD head': 'T120' },
+  'A6.5': { 'BRANCH gate': 'T001', 'SCOPE migration+tables': 'T004', 'SCOPE owner-clause': 'T009', 'SCOPE diff': 'T010', 'SCOPE vocab': 'T007', 'SCOPE tables': 'T081', 'AGGREGATE aggregate': 'T111 T112', 'HEAD head': 'T120' },
+  // A6.4 and A6.3 T007 look for the word "remittance" in every permission code; A9.9's two approved codes are the first to
+  // carry it. A6.5 and A6.4 document only the failures of their own time, so the new one propagates through A6.5 T111/T112
+  // and the A6.4 and A6.3 regression checks of every suite above it.
+  'A6.4': { 'BRANCH gate': 'T001', 'SCOPE migration+tables': 'T004', 'SCOPE permission-scan': 'T007', 'SCOPE diff': 'T009 T010', 'AGGREGATE aggregate': 'T111', 'HEAD head': 'T120' },
+  'A6.3': { 'BRANCH gate': 'T001', 'SCOPE migration+tables': 'T004', 'SCOPE permission-scan': 'T007', 'SCOPE diff': 'T010', 'HEAD head': 'T100' },
   'CRG-01B': { 'SCOPE harness-dir': 'B-G06', 'AGGREGATE aggregate': 'CRG-123 CRG-124 CRG-125', 'HEAD head+migration': 'CRG-127', 'BRANCH gate': 'CRGB-G01', 'SCOPE diff': 'CRGB-G05' },
   'CRG-01': { 'BRANCH crg-v1': 'CRG-001', 'BRANCH gate': 'CRG-002', 'SCOPE diff': 'CRG-003', 'HEAD head': 'CRG-121', 'AGGREGATE aggregate': 'CRG-123 CRG-124 CRG-125', 'HEAD head+diff+migration': 'CRG-127', 'SCOPE crg-patterns': 'CRG-G08' },
 }
@@ -148,6 +155,7 @@ const PATTERN_SPEC: Record<string, string> = {
   'A9.4 T106': 'remittance|payment_advice|settlement',
   'A9.3 T097': 'outbox|queue|job|message|transmission',
   'A9.2 T105': 'outbox|enqueue',
+  'A9.2 T109': 'remittance|remit\\b|\\bera\\b|payment',
   'A9.2 T106': 'worker|cron|\\bqueue\\b|setInterval|transport(?!Authorized|_GATE_NOT_ESTABLISHED)',
   // One pattern for both readings of the check: its paths ('drg|grouper|remittance|payment') and tables ('drg|remit|payment').
   'A9.1 T100': 'drg|grouper|remit|payment',
@@ -160,6 +168,9 @@ const PATTERN_SPEC: Record<string, string> = {
   'A6.7 T109': 'outbox|queue|job|transmission|acknowledg|remittance|submission_event',
   'A6.6 T081': 'payload|submission|canonical|evidence_package|transport|outbox',
   'A6.5 T081': 'submission|evidence_package|claim_snapshot|claim_payload|transport',
+  'A6.4 T007': '(approve|approval|submit|transmit|signOff|patientShare|claimPayload|claimSubmission|remittance)',
+  'A6.3 T007': '(approve|submit|transmit|patientShare|claimPayload|claimSubmission|remittance)',
+  'A9.8 T089': 'claims-exchange-reconciliation\\/reconciliation\\.route\\.ts|reconciliation(Attempt|Case|Queue)Router',
 }
 
 export const RULES: Record<string, Record<string, Rule>> = (() => {
@@ -186,7 +197,7 @@ export const RULES: Record<string, Record<string, Rule>> = (() => {
 export const CHILD: Record<string, string> = {
   'A9.8': 'A9.7', 'A9.7': 'A9.6', 'A9.6': 'A9.5', 'A9.5': 'A9.4', 'A9.4': 'A9.3', 'A9.3': 'A9.2', 'A9.2': 'A9.1', 'A9.1': 'A8.10', 'A8.9': 'A8.8', 'A8.8': 'A8.7', 'A8.7': 'A8.6', 'A8.6': 'A8.5', 'A8.5': 'A8.3', 'A8.3': 'A8.2',
   'A8.2': 'A8.1', 'A8.1': 'A7.10', 'A7.10': 'A7.9', 'A7.9': 'A7.8', 'A7.8': 'A7.7', 'A7.7': 'A7.6', 'A7.6': 'A7.5', 'A7.5': 'A7.4', 'A7.4': 'A7.3', 'A7.3': 'A7.2',
-  'A7.2': 'A7.1', 'A7.1': 'A6.10', 'A6.10': 'A6.9', 'A6.9': 'A6.8', 'A6.8': 'A6.7', 'A6.7': 'A6.6', 'A6.6': 'A6.5', 'CRG-01': 'A8.3',
+  'A7.2': 'A7.1', 'A7.1': 'A6.10', 'A6.10': 'A6.9', 'A6.9': 'A6.8', 'A6.8': 'A6.7', 'A6.7': 'A6.6', 'A6.6': 'A6.5', 'A6.5': 'A6.4', 'A6.4': 'A6.3', 'CRG-01': 'A8.3',
 }
 
 const LINE = /^\[([^\]]+)\]((?: +(?:nested: )?\[[^\]]+\])*) +(T\d{3}|[A-Z]+-[A-Z0-9-]*\d) (.*)$/
@@ -257,6 +268,10 @@ export type NestedFacts = {
   // main that may (A9.7's and A9.8's).
   referencingTransport: string[]
   transportReferencers: string[]
+  // Every permission code at HEAD matching a pattern equals A9.9's own (none of main's does), and main's are unchanged.
+  permissionScanOk: (pattern: RegExp) => boolean
+  // app.ts gains only A9.9's lines, none of them matching a pattern, and an owner directory is main's.
+  appLinesOk: (pattern: RegExp, tag: string) => boolean
   // The only code naming A9.7's internal staging function beside A9.7 itself is A9.8's harness (main's) and this package's.
   stagingCallersOk: boolean
   // An earlier owner's directory is byte-identical at HEAD and main and its file still holds the named export.
@@ -351,6 +366,10 @@ export function createProver(all: NestedEntry[], f: NestedFacts) {
         return f.crgPatternsOk
       case 'merged-package':
         return f.mergedPackageOk(e.full[e.full.length - 1])
+      case 'permission-scan':
+        return e.rule?.pattern != null && f.permissionScanOk(e.rule.pattern)
+      case 'app-lines':
+        return e.rule?.pattern != null && /\(0 matches\)/.test(d) && f.appLinesOk(e.rule.pattern, e.full[e.full.length - 1])
       case 'staging-caller':
         return f.stagingCallersOk
       case 'fk-truncate': {
@@ -492,6 +511,8 @@ export type BranchConstants = {
   stagingOwner: { moduleDir: string; service: string; harnessDir: string; functionName: string; mergedCallerDir: string }
   // The approved A9.5–A9.8 module directories, on main since their merges.
   priorModuleDirs: string[]
+  // The module directory of a suite whose own app.ts pattern a nested line judges.
+  moduleDirOf: Record<string, string>
   // The historical packages whose register and migration are on main: suite tag -> branch, register, migration dir.
   mergedPackages: Record<string, { branch: string; register: string; migrationDir: string }>
   // The A9.4 merge: tables created by migrations at that commit are older than A9.5–A9.9.
@@ -589,6 +610,13 @@ export function branchFactsOf(io: GitIo, k: BranchConstants, db: DatabaseFacts, 
   const appAdded = addedIn('backend/src/app.ts').filter((l) => l.trim() !== '' && !l.trim().startsWith('//'))
   const appOk = removedIn('backend/src/app.ts').length === 0 && appAdded.length === k.appLineCount && appAdded.every((l) => k.appPattern.test(l))
   const vocabOk = errors.kept && permissions.kept && audits.kept && sameList(errors.added, k.errors) && sameList(permissions.added, k.permissions) && sameList(audits.added, k.auditActions) && appOk
+
+  const permissionsHead = listAt('HEAD', 'backend/src/shared/authorization/authorization.types.ts', /^\s+'([A-Za-z_]+\.[A-Za-z_]+)',/gm)
+  const permissionScanOk = (pattern: RegExp) => permissions.kept && sameList(permissions.added, k.permissions) && sameList(permissionsHead.filter((p) => pattern.test(p)), k.permissions)
+  const appLinesOk = (pattern: RegExp, tag: string) => {
+    const dir = k.moduleDirOf[tag]
+    return dir !== undefined && filesAt('HEAD', dir).length > 0 && gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${dir}`]) && appOk && appAdded.length > 0 && appAdded.every((l) => !pattern.test(l))
+  }
 
   // package.json: exactly the A9.9 script added, only test:unit changed, nothing else (the A9.9 T010 reading).
   const pkgHead = JSON.parse(show('HEAD', 'backend/package.json') || '{}')
@@ -690,6 +718,8 @@ export function branchFactsOf(io: GitIo, k: BranchConstants, db: DatabaseFacts, 
     priorReferencers: k.priorReferencers,
     referencingTransport: db.referencingTransport,
     transportReferencers: k.transportReferencers,
+    permissionScanOk,
+    appLinesOk,
     stagingCallersOk,
     ownerOnMain: (dir: string, file: string, exportName: string) =>
       gitOk(['diff', '--quiet', 'origin/main', 'HEAD', '--', `:(top)${dir}`]) && new RegExp(`export (async )?function ${exportName}\\b`).test(show('HEAD', file)),
@@ -729,7 +759,7 @@ const CHAIN: { outer: string; parent: string; prefix: RegExp; topOnly: boolean; 
   { outer: 'CRG-01B', parent: 'A8.10', prefix: /^a810-nested-crgb-A810-\d{13}\.log$/, topOnly: false, above: ['A9.8', 'A9.7', 'A9.6', 'A9.5', 'A9.4', 'A9.3', 'A9.2', 'A9.1', 'A8.10'] },
 ]
 export type ChainLog = { outer: string; name: string; sha256: string; verified: boolean }
-export function nestedEntriesOf(a98Output: string, read: (name: string) => Uint8Array | null, sha256: (bytes: Uint8Array) => string) {
+export function nestedEntriesOf(a98Output: string, read: (name: string) => Uint8Array | null, sha256: (bytes: Uint8Array) => string, a64Output: string) {
   const digests = (text: string) => [...text.matchAll(/\b([a-z0-9]+-nested-[a-z0-9]+-A\d+-\d{13}\.log) ([0-9a-f]{64})\b/g)].map((m) => ({ name: m[1], sha: m[2] }))
   const texts: Record<string, string> = { 'A9.8': a98Output }
   const logs: ChainLog[] = []
@@ -763,5 +793,15 @@ export function nestedEntriesOf(a98Output: string, read: (name: string) => Uint8
     ...entriesOf(a98Output, 'A9.8', true, []),
     ...CHAIN.flatMap((level) => (texts[level.outer] === undefined ? [] : entriesOf(texts[level.outer], level.outer, level.topOnly, level.above))),
   ]
+  // A6.4's own complete output, run by A9.9 itself. Every A6.4 or A6.3 line a parent printed or cut must be the start of a
+  // line in it; otherwise it is not the output those parents judged, and it proves nothing.
+  const own = entriesOf(a64Output, 'A6.4', false, ['A9.9'])
+  const textOf = (e: NestedEntry) => `${e.id} ${(e.line.split(`] ${e.id} `).pop() ?? '').trimEnd()}`
+  for (const e of entries.filter((x) => /^A6\.[34]$/.test(x.full[x.full.length - 1]))) {
+    const level = e.full[e.full.length - 1]
+    compared += 1
+    if (!own.some((o) => o.full[o.full.length - 1] === level && textOf(o).startsWith(textOf(e)))) disagreeing.push(`${keyOf(e)}: ${textOf(e).slice(0, 80)}`)
+  }
+  entries.push(...own)
   return { entries, logs, disagreeing, compared, complete: logs.every((l) => l.verified) }
 }

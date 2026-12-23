@@ -161,6 +161,7 @@ const MIGRATION_FILE = `${MIGRATION_DIR}/migration.sql`
 const SCRIPT = 'test:a9:remittance-evidence'
 const SCRIPT_COMMAND = 'node --env-file=.env src/integration/a9-remittance-evidence/a9-remittance-evidence.integration.ts'
 const A98_SCRIPT = 'test:a9:exchange-reconciliation'
+const A64_SCRIPT = 'test:a6:claim-draft'
 const UNIT_TESTS = ['remittance.parser.test.ts', 'remittance.fixture.test.ts', 'remittance.policy.test.ts', 'remittance.validation.test.ts'].map((f) => `${MODULE_DIR}/${f}`)
 const MODULE_FILES = [
   ...['types', 'parser', 'fixture', 'policy', 'owner-readers', 'repository', 'validation', 'service', 'route'].map((f) => `${MODULE_DIR}/remittance.${f}.ts`),
@@ -752,7 +753,11 @@ async function main() {
     return r
   }
   // The same operation in this process, by the given member: the write the probes can reach.
-  const stageHere = (a: Fixture, name: string, fixtureId = 'S01-LINKED', actorId = SA.id) => stageSyntheticRemittance(a.submissionId, bodyOf(fixtureId, msg(name), a.attemptId), actorId)
+  const stageHere = async (a: Fixture, name: string, fixtureId = 'S01-LINKED', actorId = SA.id) => {
+    const r = await stageSyntheticRemittance(a.submissionId, bodyOf(fixtureId, msg(name), a.attemptId), actorId)
+    if (r.ok && !r.value.replayed) recordedHere.push({ fixtureId, messageId: msg(name), submissionId: a.submissionId, attemptId: a.attemptId, view: r.value.evidence })
+    return r
+  }
   type Answer = Awaited<ReturnType<typeof stageSyntheticRemittance>>
   const remitCounts = async () => {
     const [row] = await prisma.$queryRawUnsafe<{ e: number; i: number; j: number }[]>(
@@ -909,6 +914,9 @@ async function main() {
     id: randomUUID(), envelope_id: envelopeId, organization_id: org, contract_version: 'A9-REMIT-EVIDENCE-1', binding_status: 'SYNTHETIC_LINKED_ONLY', reason_code: null, source_checkpoint_sha256: 'c'.repeat(64),
     handoff_reference: ROW_REFERENCE, ...over,
   })
+  // The names of the conditions that do not hold, for the printed line of a check that has several.
+  const notMet = (conditions: Record<string, boolean>) => Object.entries(conditions).filter(([, ok]) => !ok).map(([name]) => name)
+  const notMetText = (names: string[]) => (names.length ? ` — NOT MET: ${names.join(', ')}` : '')
   // Every fact of W8a and W8c, on each owner row, changed to one other value (T023, T061). The checks of the owner table are
   // dropped inside the same transaction, so that a value they forbid can be planted; it is always rolled back.
   const plantedFacts = async () => {
@@ -1349,9 +1357,11 @@ async function main() {
     `the recorded attempt is the one A9.6's own reader answers for AM; the module reaches A9.6 and A9.5 only through their exported readers, reads the attempt's organization first, and names none of their tables, models or reducers`,
   )
   const DIGESTS = ['payload_sha256', 'manifest_sha256', 'package_seal_sha256']
+  // The checks of the owner table are dropped inside the rolled-back transaction: A9.6 itself requires the prepared bytes'
+  // digest to equal the payload digest, and would refuse the plant before A9.9 reads it.
   const digests23: Record<string, string> = {}
   for (const [owner, table, id] of [['A9.6 attempt', ATTEMPTS, AF.attemptId], ['A9.5 intent', INTENTS, AF.intentId]] as const)
-    for (const column of DIGESTS) digests23[`${owner} ${column}`] = await judged([[`UPDATE ${table} SET ${column} = $2 WHERE id = $1::uuid`, id, 'f'.repeat(64)]], frozenAF, source21)
+    for (const column of DIGESTS) digests23[`${owner} ${column}`] = await judged([...(await dropChecks(table)), [`UPDATE ${table} SET ${column} = $2 WHERE id = $1::uuid`, id, 'f'.repeat(64)]], frozenAF, source21)
   // MISSING, not another real submission: A9.5 holds one intent per submission and route, and that key would answer first.
   const other23 = await judged([[`UPDATE ${INTENTS} SET submission_id = $2::uuid WHERE id = $1::uuid`, AF.intentId, MISSING]], frozenAF, source21)
   // W8c — the facts A6.7 does not have, compared between A9.5 and A9.6 only.
@@ -1465,7 +1475,7 @@ async function main() {
   const whole28 = await decide(frozenAM, foreignSource)
   const damaged28 = {
     'no events': await judged([[`DELETE FROM ${TEVENTS} WHERE attempt_id = $1::uuid`, BO.attemptId]], frozenAM, foreignSource), 'no intent': await judged([[`DELETE FROM ${OEVENTS} WHERE intent_id = $1::uuid`, BO.intentId], [`DELETE FROM ${INTENTS} WHERE id = $1::uuid`, BO.intentId]], frozenAM, foreignSource),
-    'a changed digest': await judged([[`UPDATE ${ATTEMPTS} SET payload_sha256 = $2 WHERE id = $1::uuid`, BO.attemptId, 'f'.repeat(64)]], frozenAM, foreignSource),
+    'a changed digest': await judged([...(await dropChecks(ATTEMPTS)), [`UPDATE ${ATTEMPTS} SET payload_sha256 = $2 WHERE id = $1::uuid`, BO.attemptId, 'f'.repeat(64)]], frozenAM, foreignSource),
   }
   const shape28 = (s: any) => JSON.stringify([s.e.attempt_id, s.e.organization_id, s.e.item_count, s.e.source_byte_length, s.n[0].binding_status, s.n[0].reason_code, s.n[0].handoff_reference, Object.keys(s.j[0].after_state).sort(), s.j[0].after_state.attemptId, s.j[0].after_state.reasonCode])
   // Every A9.9 row and journal entry of this database, as text.
@@ -1475,12 +1485,20 @@ async function main() {
   const ghost28 = [stagePath(MISSING), stagePath(BO.submissionId)]
   const ghosts28 = []
   for (const path of ghost28) ghosts28.push(await post(path, bodyOf('S01-LINKED', msg('T028-E'), AM.attemptId), SA.who))
+  const everything28 = await everythingStored()
+  const broken28 = notMet({
+    'three identical quarantines': Object.values(three28).every((r) => r.status === 201 && unlinkedExact(r.body, AM.submissionId, 'QUARANTINED', 'ATTEMPT_NOT_FOUND')) && new Set(stored28.map(shape28)).size === 1,
+    'the undamaged decision': whole28.startsWith('NEW/QUARANTINED/ATTEMPT_NOT_FOUND/unlinked/'),
+    ...Object.fromEntries(Object.entries(damaged28).map(([name, v]) => [`the same decision with ${name}`, v === whole28])),
+    'the named id in no answer, row or journal entry': [missing28, BO.attemptId].every((id) => !amText28.includes(id) && !everything28.includes(id)),
+    'the missing id not in the server log': !serverLogText().includes(missing28),
+    'one identical 404 for a missing and a foreign submission': ghosts28.every((r) => r.status === 404) && new Set(ghosts28.map((r) => strip(r.body))).size === 1,
+  })
   check(
     'T028',
     'Foreign attempt indistinguishable from missing',
-    Object.values(three28).every((r) => r.status === 201 && unlinkedExact(r.body, AM.submissionId, 'QUARANTINED', 'ATTEMPT_NOT_FOUND')) && new Set(stored28.map(shape28)).size === 1 && whole28.startsWith('NEW/QUARANTINED/ATTEMPT_NOT_FOUND/unlinked/') && Object.values(damaged28).every((v) => v === whole28) &&
-      [missing28, BO.attemptId].every((id) => !amText28.includes(id)) && !(await everythingStored()).includes(missing28) && !(await everythingStored()).includes(BO.attemptId) && !serverLogText().includes(missing28) && ghosts28.every((r) => r.status === 404) && new Set(ghosts28.map((r) => strip(r.body))).size === 1,
-    `on AM's submission a missing attempt, one of the other tenant and the same one named by a member of both organizations give the same status, keys, reason and journal shape (${new Set(stored28.map(shape28)).size} distinct); with that foreign attempt's history damaged (${Object.keys(damaged28).join(', ')}) the decision and its checkpoint do not change; the named attempt id is in no row, answer or journal entry, nor the missing one in the server log; a missing and a foreign submission are one identical 404`,
+    broken28.length === 0,
+    `on AM's submission a missing attempt, one of the other tenant and the same one named by a member of both organizations give the same status, keys, reason and journal shape (${new Set(stored28.map(shape28)).size} distinct); with that foreign attempt's history damaged (${Object.keys(damaged28).join(', ')}) the decision and its checkpoint do not change; the named attempt id is in no row, answer or journal entry, nor the missing one in the server log; a missing and a foreign submission are one identical 404${notMetText(broken28)}`,
   )
   // The A6.9 correction of AC's own Claim: its approval revoked, a new assessment approved and frozen, then the link.
   const first29 = await stageHttp(AC, 'S01-LINKED', msg('T029-BEFORE'), AC.attemptId)
@@ -1555,11 +1573,14 @@ async function main() {
     const row = (await storedOf(r.view.envelopeId)).e
     if (sha256Of(bytes) !== r.view.sourceSha256 || row.source_sha256 !== r.view.sourceSha256 || row.source_byte_length !== bytes.length || row.manifest_sha256 !== independentManifest) bytesProblems.push(r.messageId)
   }
+  // Complete: every envelope this run has committed so far is one of them, whichever way it was staged.
+  const committed35 = (await prisma.$queryRawUnsafe<{ id: string }[]>(`SELECT id::text AS id FROM ${ENVS} WHERE starts_with(source_message_id, $1)`, msg(''))).map((r) => r.id)
+  const complete35 = committed35.length > 0 && sameSet(committed35, recordedHere.map((r) => String(r.view.envelopeId)))
   check(
     'T035',
     'Raw canonical bytes hash matches manifest',
-    recordedHere.length >= 15 && bytesProblems.length === 0 && openRegistry('SBN-SYN-REMIT-01', byteFlipped) === null,
-    `for all ${recordedHere.length} records made so far the envelope bytes, rebuilt here from the approved template text, hash to the answered and stored digest and have the stored length, under the pinned manifest${bytesProblems.length ? ` — DIFFERENT: ${bytesProblems.join(', ')}` : ''}; a template with one changed byte is never opened`,
+    complete35 && bytesProblems.length === 0 && openRegistry('SBN-SYN-REMIT-01', byteFlipped) === null,
+    `for all ${recordedHere.length} records made so far (${committed35.length} in the table${complete35 ? '' : ' — NOT THE SAME'}) the envelope bytes, rebuilt here from the approved template text, hash to the answered and stored digest and have the stored length, under the pinned manifest${bytesProblems.length ? ` — DIFFERENT: ${bytesProblems.join(', ')}` : ''}; a template with one changed byte is never opened`,
   )
   const checkpoint36 = [await independentCheckpoint(M.envelopeId, AM.attemptId), await independentCheckpoint(three28.missing.body.envelopeId, null)]
   const stored36 = [await checkpointOf(M.envelopeId), await checkpointOf(three28.missing.body.envelopeId)]
@@ -1852,14 +1873,21 @@ async function main() {
       hidden61.every(isDenied) && isDenied(actorCall61) && triggerCalls61.length === 5 && triggerCalls61.every(isDenied) && grantedCalls61.every((m) => m === '') && Object.keys(linked61).length === 30 && linkedWrong61.length === 0 && plantedControl61 === '' && outcomes61.length === 5 && unlinked61.length === 0 && same(await remitDigest(), before61),
     `with every trigger off another facility, organization or a missing attempt is refused by the composite key alone; logged in as ${identities[0].s}, ${Object.keys(members61).join(', ')} are refused by the membership guard, also behind temporary tables of the same names; a grant removed after the route's own check is refused inside the write (${verdict(removed61)}); ${Object.keys(facilities61).join(' and ')} are refused by the freeze guard; the writer may read none of ${HIDDEN.length} membership, permission, patient, Claim, freeze, A9.7, A9.8 and A7 tables and may call neither the actor function nor a trigger function; the lawful inserts by that login pass (and were rolled back). Separately, by role assumption in the transaction that holds a planted value, and not counted as login verification: a linked insert with one of ${Object.keys(linked61).length} owner facts planted wrong is refused by the guard${linkedWrong61.length ? ` — NOT AS EXPECTED: ${linkedWrong61.slice(0, 3).join(' | ')}` : ''}; each of the ${outcomes61.length} quarantined and unsupported outcomes is accepted from the real login without judging an attempt, refused to it with another actor or facility, and refused by role assumption on a damaged freeze${unlinked61.length ? ` — NOT AS EXPECTED: ${unlinked61.slice(0, 3).join(' | ')}` : ''}`,
   )
-  const orphan62 = [await keyOnly(INTERPS, interpretationRowOf(MISSING)), await keyOnly(INTERPS, interpretationRowOf(M.envelopeId, { organization_id: otherOrg }))]
+  // The envelope's own interpretation is removed first, inside the same rolled-back transaction: the one-per-contract key
+  // (T063) would otherwise answer before the composite key this check is about.
+  const foreignOrg62 = await byApp(async (tx) => {
+    await tx.$executeRawUnsafe(`ALTER TABLE ${INTERPS} DISABLE TRIGGER USER`)
+    await tx.$executeRawUnsafe(`DELETE FROM ${INTERPS} WHERE envelope_id = $1::uuid`, M.envelopeId)
+    await insertSql(tx, INTERPS, interpretationRowOf(M.envelopeId, { organization_id: otherOrg }))
+  })
+  const orphan62 = [await keyOnly(INTERPS, interpretationRowOf(MISSING)), foreignOrg62]
   const late62 = await byWriter((tx) => insertSql(tx, INTERPS, interpretationRowOf(M.envelopeId)))
   const foreignRow62 = await directPair({ interpretation: { organization_id: otherOrg } })
   check(
     'T062',
     'Interpretation belongs to one envelope',
     orphan62.every((m) => /interpretations_envelope_scope_fkey/.test(m)) && /claims_exchange_remittance_pair/.test(late62) && /claims_exchange_remittance_pair/.test(foreignRow62),
-    `an interpretation without an envelope, or of another organization than its envelope, is refused by ${guardOf(orphan62[0])}; the writer login may add none to an envelope recorded earlier (${guardOf(late62)})`,
+    `an interpretation without an envelope, or of another organization than its envelope, is refused by ${[...new Set(orphan62.map(guardOf))].join(' and ')}; the writer login may add none to an envelope recorded earlier (${guardOf(late62)}), nor one of another organization in its own transaction (${guardOf(foreignRow62)})`,
   )
   const second63 = await keyOnly(INTERPS, interpretationRowOf(M.envelopeId))
   const twice63 = await byWriter(async (tx) => {
@@ -2643,6 +2671,12 @@ async function main() {
   writeFileSync(a98Log, a98Chain.output)
   await waitFor(databaseUp, 90_000)
   await apiReady('the checks after the regression chain')
+  // A6.4 keeps no raw log of its own, and every parent cuts its nested lines at 300 characters, so its failures appear above
+  // it only without their text. A9.9 therefore runs A6.4 once itself (in CI the memo answers with the identical real output
+  // of the same HEAD, checked by E6 and E7) and reads its complete lines, and A6.3's as A6.4 prints them.
+  const a64Run = run(`npm run ${A64_SCRIPT}`)
+  const a64Log = `a99-nested-a64-${runId}.log`
+  writeFileSync(a64Log, a64Run.output)
   const a98Rows = suiteLines(a98Chain.output, 'A9.8')
   const a98Failing = a98Rows.filter((row) => row.verdict === 'FAIL').map((row) => row.id)
   const a98Summary = a98Chain.output.match(/\[A9\.8\] automated summary: (\d+)\/(\d+) PASS/)
@@ -2657,7 +2691,7 @@ async function main() {
   // that cause against THIS branch from the facts below. A failure with no rule is undocumented; a rule whose cause does
   // not hold here is unproved. Either fails T120 or T129, and no FAIL line is removed or relabelled.
   const a98Digests = new Map([...a98Chain.output.matchAll(/(a98-[a-z0-9-]+-A98-\d{13}\.log) ([0-9a-f]{64})/g)].map((m) => [m[1], m[2]]))
-  const nested = nestedEntriesOf(a98Chain.output, (name) => (existsSync(name) ? readFileSync(name) : null), sha256Of)
+  const nested = nestedEntriesOf(a98Chain.output, (name) => (existsSync(name) ? readFileSync(name) : null), sha256Of, a64Run.output)
   const liveTables = await dbTables()
   const referencing = async (targets: string[]) =>
     (
@@ -2678,6 +2712,7 @@ async function main() {
       priorReferencers: [ATTEMPTS, TEVENTS],
       transportReferencers: [NORMS, CASES],
       priorModuleDirs: [A95_DIR, A96_DIR, A97_DIR, A98_DIR],
+      moduleDirOf: { 'A9.8': A98_DIR },
       // A9.7's staging call is used outside A9.7 only by the merged A9.8 harness and this suite's own, never by production
       // code.
       stagingOwner: {
@@ -2741,6 +2776,7 @@ async function main() {
     'its raw log is kept byte for byte': existsSync(a98Log) && sha256Of(readFileSync(a98Log)) === sha256Of(Buffer.from(a98Chain.output)),
     'the ten deeper logs match their digests': nested.complete && same(nested.logs.map((l) => l.outer), NESTED_LOGS),
     'parents and children agree': nested.disagreeing.length === 0 && nested.compared > 0,
+    'A6.4 ran to its summary': /\[A6\.4\] automated summary: \d+\/\d+ PASS/.test(a64Run.output),
     'A9.8 names its evidence digests': a98Digests.size >= 3,
     'every other earlier row and owner file is unchanged': restOk,
     'no foreign SYNTHETIC_ role at the start': foreignSyntheticRoles.length === 0,
@@ -3115,7 +3151,7 @@ async function main() {
   const registerLog = `a99-evidence-register-${runId}.log`
   const verdictRecord = state.printed.filter((line) => /^\[A9\.9\] T\d{3} /.test(line)).map((line) => `${line.match(/T\d{3}/)?.[0]} ${/ \.{3,} PASS/.test(line) ? 'PASS' : 'FAIL'}`)
   const verdictSha = sha256Of(Buffer.from(verdictRecord.join('\n'), 'utf8'))
-  const ownLogs = [a98Log, evidenceLog, warningLog, lintLog, buildLog]
+  const ownLogs = [a98Log, evidenceLog, warningLog, lintLog, buildLog, a64Log]
   const sources = [
     ...ownLogs.map((name) => ({ name, by: 'A9.9', expected: existsSync(name) ? sha256Of(readFileSync(name)) : 'MISSING' })),
     ...[...a98Digests.entries()].map(([name, sha]) => ({ name, by: 'A9.8', expected: sha })),
