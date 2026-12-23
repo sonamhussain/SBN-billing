@@ -652,9 +652,10 @@ async function main() {
     // So are the two A9.5 claims-exchange outbox tables, owned and verified by their own block below.
     // So are the two A9.6 claims-exchange transport tables, owned and verified by their own block below.
     // So are the two A9.7 claims-exchange inbound tables, owned and verified by their own block below.
+    // So are the two A9.8 claims-exchange reconciliation tables, owned and verified by their own block below.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table) && !/^claims_exchange_reconciliation_/.test(table)),
       ),
     ].sort()
     check(
@@ -1275,7 +1276,8 @@ async function main() {
         actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
       )
     }
-    const caseTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /(^|_)cases?(_|$)/.test(table)))].sort()
+    // The A9.8 claims-exchange reconciliation cases are not A7.4 evidence cases; their own block below owns them.
+    const caseTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /(^|_)cases?(_|$)/.test(table) && table !== 'claims_exchange_reconciliation_cases'))].sort()
     check(
       'the A7.4 tables are exactly evidence_case_entries and evidence_case_snapshots after a clean replay',
       JSON.stringify(caseTables) === JSON.stringify(['evidence_case_entries', 'evidence_case_snapshots']),
@@ -2231,6 +2233,94 @@ async function main() {
       JSON.stringify(a97Created) === JSON.stringify(['claims_exchange_inbound_envelopes', 'claims_exchange_inbound_normalizations']) && JSON.stringify(inboundTables) === JSON.stringify(a97Created),
       inboundTables.join(', '),
     )
+    // A9.8 — two append-only claims-exchange reconciliation tables: one immutable case per A9.6 attempt and its ordered
+    // events, each with a source checkpoint digest. CHECKs hold the contract, the synthetic route, the exact shape and
+    // controlled reason of each event, the digest shape and the counts; UNIQUE indexes hold one case per attempt, one number
+    // and one successor per event and one OPEN_CASE per case; insert guards hold database time, the A9.6 and A9.5 identity,
+    // the A9.6 event head, the acting membership, the sequence, the predecessor, the transition and the changed checkpoint;
+    // a deferred constraint trigger refuses a case committed without its OPEN_CASE; a write-boundary trigger sorts first on
+    // both tables; both are append-only and cannot be truncated; every key is ON DELETE RESTRICT.
+    for (const trigger of [
+      'claims_exchange_reconciliation_cases_0_write_boundary_trg',
+      'claims_exchange_reconciliation_cases_insert_guard_trg',
+      'claims_exchange_reconciliation_cases_opened_trg',
+      'claims_exchange_reconciliation_cases_append_only_trg',
+      'claims_exchange_reconciliation_cases_no_truncate_trg',
+      'claims_exchange_reconciliation_events_0_write_boundary_trg',
+      'claims_exchange_reconciliation_events_insert_guard_trg',
+      'claims_exchange_reconciliation_events_append_only_trg',
+      'claims_exchange_reconciliation_events_no_truncate_trg',
+    ]) {
+      check(`${trigger} is present after a clean replay`, replay.triggers.some((line) => line.endsWith(`:${trigger}`)))
+    }
+    for (const name of [
+      'claims_exchange_reconciliation_cases_pkey',
+      'claims_exchange_reconciliation_cases_contract_check',
+      'claims_exchange_reconciliation_cases_route_check',
+      'claims_exchange_reconciliation_cases_organization_id_fkey',
+      'claims_exchange_reconciliation_cases_facility_id_fkey',
+      'claims_exchange_reconciliation_cases_attempt_scope_fkey',
+      'claims_exchange_reconciliation_cases_opened_by_fkey',
+      'claims_exchange_reconciliation_events_pkey',
+      'claims_exchange_reconciliation_events_contract_check',
+      'claims_exchange_reconciliation_events_shape_check',
+      'claims_exchange_reconciliation_events_snapshot_check',
+      'claims_exchange_reconciliation_events_mixed_check',
+      'claims_exchange_reconciliation_events_case_scope_fkey',
+      'claims_exchange_reconciliation_events_prior_event_id_fkey',
+      'claims_exchange_reconciliation_events_actor_user_id_fkey',
+      'claims_exchange_reconciliation_events_actor_membership_fkey',
+    ]) {
+      const line = replay.constraints.find((candidate) => candidate.includes(`:${name}:`)) ?? ''
+      check(`${name} is present after a clean replay`, line !== '' && (!name.endsWith('_fkey') || line.includes('ON DELETE RESTRICT')), line.slice(0, 160))
+    }
+    const reconContracts = replay.constraints.filter((line) => /claims_exchange_reconciliation_(cases|events)_contract_check/.test(line))
+    const reconRoute = replay.constraints.find((line) => line.includes('claims_exchange_reconciliation_cases_route_check')) ?? ''
+    const reconShape = replay.constraints.find((line) => line.includes('claims_exchange_reconciliation_events_shape_check')) ?? ''
+    check(
+      'the A9.8 CHECKs pin A9-RECONCILIATION-1, the controlled synthetic route, the six events and the three reason families, with no retry, resend, delivery, payer or payment code, after a clean replay',
+      reconContracts.length === 2 && reconContracts.every((line) => line.includes("'A9-RECONCILIATION-1'")) &&
+        reconRoute.includes("'CONTROLLED_SYNTHETIC'") && reconRoute.includes("'SYNTHETIC'") &&
+        ['OPEN_CASE', 'RECORD_SNAPSHOT', 'PLACE_HUMAN_HOLD', 'RELEASE_HUMAN_HOLD', 'CLOSE_UNRESOLVED', 'REOPEN_NEW_EVIDENCE', 'INVOCATION_UNKNOWN', 'REFERRED_UNRESOLVED', 'MIXED_SYNTHETIC_SIGNALS', 'SOURCE_CONFLICT', 'PENDING_INVESTIGATION', 'NO_EXTERNAL_PROOF', 'PENDING_FUTURE_PROVIDER_CHECK', 'OPERATOR_DIRECTION'].every((code) => reconShape.includes(`'${code}'`)) &&
+        !/'(\w*RETRY\w*|\w*RESEND\w*|\w*DELIVERED\w*|SENT|NOT_SENT|\w*PAID\w*|PAYMENT\w*|DENIED\w*|ACCEPTED\w*|RESOLVED\w*)'/.test(`${reconRoute} ${reconShape}`),
+      `${reconRoute.slice(0, 120)} | ${reconShape.slice(0, 160)}`,
+    )
+    check(
+      'one case per attempt, the composite case scope, one number and one successor per event and one OPEN_CASE per case are unique after a clean replay',
+      replay.indexes.some((line) => line.startsWith('claims_exchange_reconciliation_cases_attempt_id_key:') && /UNIQUE/i.test(line) && /\(attempt_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_reconciliation_cases_scope_key:') && /UNIQUE/i.test(line) && /\(id, organization_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_reconciliation_events_case_id_sequence_key:') && /UNIQUE/i.test(line) && /\(case_id, sequence\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_reconciliation_events_prior_event_id_key:') && /UNIQUE/i.test(line) && /\(prior_event_id\)/.test(line)) &&
+        replay.indexes.some((line) => line.startsWith('claims_exchange_reconciliation_events_one_open_key:') && /UNIQUE/i.test(line) && /OPEN_CASE/.test(line)),
+    )
+    const reconExpected: Record<string, string[]> = {
+      claims_exchange_reconciliation_cases: [
+        'id', 'contract_version', 'organization_id', 'facility_id', 'attempt_id', 'outbox_intent_id', 'claim_id', 'submission_id',
+        'route_type', 'environment', 'opened_by_membership_id', 'opened_at',
+      ],
+      claims_exchange_reconciliation_events: [
+        'id', 'case_id', 'organization_id', 'sequence', 'prior_event_id', 'event_code', 'reason_code', 'source_snapshot_sha256',
+        'source_attempt_event_id', 'source_attempt_sequence', 'bound_signal_count', 'unmapped_bound_count', 'actor_user_id',
+        'actor_membership_id', 'contract_version', 'recorded_at',
+      ],
+    }
+    for (const [table, expected] of Object.entries(reconExpected)) {
+      const actual = replay.columns.filter((line) => line.startsWith(`${table}.`)).map((line) => line.slice(table.length + 1).split(':')[0])
+      check(
+        `${table} carries exactly its ${expected.length} A9.8 columns, with no status, state, current, latest, resolved, retry, sent, delivered, payer, payment or external transaction column, after a clean replay`,
+        actual.length === expected.length && actual.every((column) => expected.includes(column)),
+        actual.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : actual.filter((column) => !expected.includes(column)).join(', '),
+      )
+    }
+    // The tables the A9.8 migration itself creates, read from its committed file, and each must exist after the replay.
+    const a98Created = [...readFileSync(new URL('../../prisma/migrations/20261222090000_a9_8_claims_exchange_reconciliation/migration.sql', import.meta.url), 'utf8').matchAll(/CREATE TABLE "([^"]+)"/g)].map((m) => m[1]).sort()
+    const reconTables = a98Created.filter((table) => replayedTables.has(table))
+    check(
+      'the A9.8 tables are exactly claims_exchange_reconciliation_cases and claims_exchange_reconciliation_events after a clean replay',
+      JSON.stringify(a98Created) === JSON.stringify(['claims_exchange_reconciliation_cases', 'claims_exchange_reconciliation_events']) && JSON.stringify(reconTables) === JSON.stringify(a98Created),
+      reconTables.join(', '),
+    )
+
     // CRG-01 FINAL Checkpoint A — five append-only CRG-owned tables beside the reused A3 reference-dataset model:
     // the code-system identity of a dataset, numbered rights decisions, one complete import per edition, its immutable
     // membership and retirement classifications. CHECKs hold the contract and every controlled value; insert guards

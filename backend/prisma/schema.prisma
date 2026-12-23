@@ -49,6 +49,7 @@ model Organization {
   claimsExchangeOutboxIntents    ClaimsExchangeOutboxIntent[]
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
   claimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]
+  claimsExchangeReconciliationCases ClaimsExchangeReconciliationCase[]
 
   @@map("organizations")
 }
@@ -320,6 +321,7 @@ model Facility {
   claimsExchangeOutboxIntents   ClaimsExchangeOutboxIntent[]
   claimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[]
   claimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]
+  claimsExchangeReconciliationCases ClaimsExchangeReconciliationCase[]
 
   @@index([organizationId])
   @@map("facilities")
@@ -1129,6 +1131,7 @@ model User {
   claimsExchangeTransportAttemptsRecorded ClaimsExchangeTransportAttempt[] @relation("ClaimsExchangeTransportAttemptRecordedBy")
   claimsExchangeTransportEventsActed      ClaimsExchangeTransportEvent[]   @relation("ClaimsExchangeTransportEventActor")
   claimsExchangeInboundEnvelopesRecorded  ClaimsExchangeInboundEnvelope[]  @relation("ClaimsExchangeInboundEnvelopeRecordedBy")
+  claimsExchangeReconciliationEventsActed ClaimsExchangeReconciliationEvent[] @relation("ClaimsExchangeReconciliationEventActor")
   @@unique([email])
   @@map("user")
 }
@@ -1209,6 +1212,8 @@ model OrganizationMembership {
   recordedClaimsExchangeTransportAttempts ClaimsExchangeTransportAttempt[] @relation("ClaimsExchangeTransportAttemptRecordedByMembership")
   claimsExchangeTransportEventsActed      ClaimsExchangeTransportEvent[]   @relation("ClaimsExchangeTransportEventActorMembership")
   recordedClaimsExchangeInboundEnvelopes  ClaimsExchangeInboundEnvelope[]  @relation("ClaimsExchangeInboundEnvelopeRecordedByMembership")
+  openedClaimsExchangeReconciliationCases ClaimsExchangeReconciliationCase[] @relation("ClaimsExchangeReconciliationCaseOpenedByMembership")
+  claimsExchangeReconciliationEventsActed ClaimsExchangeReconciliationEvent[] @relation("ClaimsExchangeReconciliationEventActorMembership")
 
   @@unique([organizationId, userId])
   @@index([userId])
@@ -3262,6 +3267,7 @@ model ClaimsExchangeTransportAttempt {
   recordedBy           User                           @relation("ClaimsExchangeTransportAttemptRecordedBy", fields: [recordedByUserId], references: [id], onDelete: Restrict)
   recordedByMembership OrganizationMembership         @relation("ClaimsExchangeTransportAttemptRecordedByMembership", fields: [recordedByMembershipId], references: [id], onDelete: Restrict, map: "claims_exchange_transport_attempts_recorded_by_membership__fkey")
   events               ClaimsExchangeTransportEvent[]
+  reconciliationCases  ClaimsExchangeReconciliationCase[]
 
   @@unique([id, organizationId, facilityId], map: "claims_exchange_transport_attempts_scope_key")
   @@index([outboxIntentId, organizationId], map: "claims_exchange_transport_attempts_intent_scope_idx")
@@ -3368,4 +3374,68 @@ model ClaimsExchangeInboundNormalization {
   @@index([matchedAttemptId, organizationId, facilityId], map: "claims_exchange_inbound_normalizations_attempt_scope_idx")
   @@index([facilityId, recordedAt, id], map: "claims_exchange_inbound_normalizations_facility_recorded_idx")
   @@map("claims_exchange_inbound_normalizations")
+}
+
+/// A9.8 — Retry, Unknown Outcome & Exchange Reconciliation (A9-RECONCILIATION-1). One immutable investigation case for one
+/// exact A9.6 attempt. The state is derived from the ordered events, never stored. Append-only (SQL triggers); inserted
+/// only by the sbn_claims_reconciliation_writer login. Never a retry authority, an external outcome or a payment.
+model ClaimsExchangeReconciliationCase {
+  id                   String   @id @default(uuid()) @db.Uuid
+  contractVersion      String   @map("contract_version") @db.Text
+  organizationId       String   @map("organization_id") @db.Uuid
+  facilityId           String   @map("facility_id") @db.Uuid
+  attemptId            String   @unique(map: "claims_exchange_reconciliation_cases_attempt_id_key") @map("attempt_id") @db.Uuid
+  outboxIntentId       String   @map("outbox_intent_id") @db.Uuid
+  claimId              String   @map("claim_id") @db.Uuid
+  submissionId         String   @map("submission_id") @db.Uuid
+  routeType            String   @map("route_type") @db.Text
+  environment          String   @db.Text
+  openedByMembershipId String   @map("opened_by_membership_id") @db.Uuid
+  openedAt             DateTime @default(now()) @map("opened_at") @db.Timestamptz(6)
+
+  organization       Organization                        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  facility           Facility                            @relation(fields: [facilityId], references: [id], onDelete: Restrict)
+  attempt            ClaimsExchangeTransportAttempt      @relation(fields: [attemptId, organizationId, facilityId], references: [id, organizationId, facilityId], onDelete: Restrict, map: "claims_exchange_reconciliation_cases_attempt_scope_fkey")
+  openedByMembership OrganizationMembership              @relation("ClaimsExchangeReconciliationCaseOpenedByMembership", fields: [openedByMembershipId], references: [id], onDelete: Restrict, map: "claims_exchange_reconciliation_cases_opened_by_fkey")
+  events             ClaimsExchangeReconciliationEvent[]
+
+  @@unique([id, organizationId], map: "claims_exchange_reconciliation_cases_scope_key")
+  @@index([attemptId, organizationId, facilityId], map: "claims_exchange_reconciliation_cases_attempt_scope_idx")
+  @@index([organizationId])
+  @@index([facilityId, openedAt, id], map: "claims_exchange_reconciliation_cases_queue_idx")
+  @@index([openedByMembershipId], map: "claims_exchange_reconciliation_cases_opened_by_idx")
+  @@map("claims_exchange_reconciliation_cases")
+}
+
+/// A9.8 — the ordered, append-only events of one case. Each carries the SHA-256 checkpoint of the A9.5, A9.6 and BOUND A9.7
+/// facts at that instant, the A9.6 event head and the evidence counts; never the evidence itself.
+model ClaimsExchangeReconciliationEvent {
+  id                    String   @id @default(uuid()) @db.Uuid
+  caseId                String   @map("case_id") @db.Uuid
+  organizationId        String   @map("organization_id") @db.Uuid
+  sequence              Int
+  priorEventId          String?  @map("prior_event_id") @db.Uuid
+  eventCode             String   @map("event_code") @db.Text
+  reasonCode            String?  @map("reason_code") @db.Text
+  sourceSnapshotSha256  String   @map("source_snapshot_sha256") @db.Char(64)
+  sourceAttemptEventId  String   @map("source_attempt_event_id") @db.Uuid
+  sourceAttemptSequence Int      @map("source_attempt_sequence")
+  boundSignalCount      Int      @map("bound_signal_count")
+  unmappedBoundCount    Int      @map("unmapped_bound_count")
+  actorUserId           String   @map("actor_user_id") @db.Uuid
+  actorMembershipId     String   @map("actor_membership_id") @db.Uuid
+  contractVersion       String   @map("contract_version") @db.Text
+  recordedAt            DateTime @default(now()) @map("recorded_at") @db.Timestamptz(6)
+
+  case            ClaimsExchangeReconciliationCase    @relation(fields: [caseId, organizationId], references: [id, organizationId], onDelete: Restrict, map: "claims_exchange_reconciliation_events_case_scope_fkey")
+  priorEvent      ClaimsExchangeReconciliationEvent?  @relation("ClaimsExchangeReconciliationEventPrior", fields: [priorEventId], references: [id], onDelete: Restrict)
+  nextEvents      ClaimsExchangeReconciliationEvent[] @relation("ClaimsExchangeReconciliationEventPrior")
+  actor           User                                @relation("ClaimsExchangeReconciliationEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorMembership OrganizationMembership              @relation("ClaimsExchangeReconciliationEventActorMembership", fields: [actorMembershipId], references: [id], onDelete: Restrict, map: "claims_exchange_reconciliation_events_actor_membership_fkey")
+
+  @@unique([caseId, sequence])
+  @@index([caseId, organizationId], map: "claims_exchange_reconciliation_events_case_scope_idx")
+  @@index([actorUserId])
+  @@index([actorMembershipId])
+  @@map("claims_exchange_reconciliation_events")
 }

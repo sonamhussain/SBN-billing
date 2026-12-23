@@ -324,6 +324,12 @@ export const permissionCodes = [
   // A9.7 - reading the synthetic inbound evidence recorded for a transport attempt (Admin, Viewer). The read also needs
   // claimsTransport.read. There is no write permission: ingestion is an internal function with no public entry point.
   'claimsInbound.read',
+  // A9.8 - reconciliation of an uncertain synthetic transport effect: opening a case and recording its administrative
+  // events (Admin), and reading cases and the facility queue (Admin, Viewer). None authorizes a resend, a retry, a second
+  // attempt or a payer outcome.
+  'claimsReconciliation.open',
+  'claimsReconciliation.record',
+  'claimsReconciliation.read',
 ] as const
 
 export type PermissionCode = (typeof permissionCodes)[number]
