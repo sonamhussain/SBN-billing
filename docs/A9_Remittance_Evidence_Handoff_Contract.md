@@ -1,0 +1,247 @@
+# A9.9 Remittance Evidence Intake & A7 Handoff — Register (A9-REMIT-EVIDENCE-1 / A9-REMIT-HANDOFF-1)
+
+A9.9 records remittance-shaped evidence that SBN itself generated, for tests only:
+- one immutable envelope for one exact source message, by digest and identity;
+- one immutable interpretation of that envelope;
+- a reference that a later, separately authorized A7 owner workflow may use.
+
+It never records a payment, an allowance, a denial, an adjustment or a balance, and it never writes to A7.
+
+**FENCE.**
+- A synthetic amount is a test value. It is never stored, returned, journaled or logged.
+- `externalAuthority`, `payerAdjudication` and `paymentStatus` are always `NOT_ESTABLISHED`.
+- `paymentPostingAuthorized` is always `false`.
+- `SYNTHETIC_LINKED_ONLY` means only that an exact frozen submission and attempt identity matched.
+
+## Approval record
+
+- **Contract:** `A9-REMIT-EVIDENCE-1` and `A9-REMIT-HANDOFF-1`, as specified in the architecture owner's build package
+  `SBN_A9_9_Remittance_Evidence_Intake_and_A7_Provenance_Handoff` (14 December 2026), with the head developer's **A9.9
+  Contract Decision Record v1, v2 and v3** (23 December 2026). The package is the contract. The records change it only where
+  listed below.
+
+### Conditional approval (23 December 2026)
+
+- **Reviewer role:** Architecture Owner
+- **Decision Record v1:** CONDITIONAL ARCHITECTURE APPROVAL, with three corrections required: C1 (frozen submission and
+  transaction consistency), C2 (database writer and actor verification) and C3 (acceptance consistency).
+- **Accepted in v1:** the synthetic fixture model, immutable remittance evidence, the dedicated writer, the quarantine
+  rules, exact replay and the A7 reference-only handoff.
+- **Decision Record v2:** submitted on 23 December 2026. It answers C1, C2 and C3 and the merge governance. The reply was
+  again CONDITIONAL ARCHITECTURE APPROVAL (23 December 2026), with corrections required to the frozen identity (W8), the SQL
+  guard (W10) and the privilege proof (T061 and T123), and the exact text of three fixtures.
+- **Decision Record v3:** submitted on 23 December 2026. It answers these points only.
+
+### FINAL ARCHITECTURE APPROVAL (23 December 2026)
+
+- **Reviewer role:** Architecture Owner
+- **Decision date:** 23 December 2026
+- **Contract:** `A9-REMIT-EVIDENCE-1` and `A9-REMIT-HANDOFF-1`
+- **Approved version:** Contract Decision Record v3, with v1 and v2 as corrected by it
+- **Status:** FINAL ARCHITECTURE APPROVAL
+
+The architecture owner's decision, in full:
+
+> A9.9 Contract Decision Record v3
+>
+> FINAL ARCHITECTURE APPROVAL — GRANTED.
+>
+> The revised W8 identity comparisons, outcome-specific W10 guards, privilege matrix and fixture definitions are accepted.
+> All ten fixture hashes have been independently verified.
+>
+> A9.9 implementation is authorized to proceed from the verified main baseline:
+>
+> 25db79dfc6ba4d92aaefafdc753bcb6cf6f0f55a
+>
+> Please follow these instructions.
+>
+> 1\. T005 and timing disclosure
+>
+> Your early coding disclosure is acknowledged. The original start-gate requirement was breached.
+>
+> For A9.9 only, I authorize a documented exception allowing the existing local draft to be retained. Record the original
+> non-compliance and this approval permanently.
+>
+> T005 may pass under the explicitly revised criterion only after verifying that the approval register is the first
+> documentation-only commit, preceding every code, migration and test commit.
+>
+> This exception does not establish precedent. Future modules must wait for written FINAL ARCHITECTURE APPROVAL before
+> coding.
+>
+> 2\. Database verification
+>
+> Execute the complete privilege matrix using real credentials. Keep role-assumption tests separate from actual login
+> verification. Scratch database preparation must never weaken working database protections or substitute for successful
+> legitimate insertion tests.
+>
+> 3\. Engineering acceptance
+>
+> Preserve D01–D10 and all 130 acceptance tests.
+>
+> Required evidence:
+> - Two independent official CI runs at the same pushed HEAD, both 130/130 PASS.
+> - E1–E8 PASS.
+> - Verified SHA-256 manifests.
+> - All 74 migrations replayed successfully.
+> - Complete historical regression evidence with every failure and warning accounted for.
+> - No unauthorized changes to previous owners or migrations.
+>
+> 4\. Merge governance
+>
+> Enable last-push approval and provide evidence of the complete bypass configuration before merge. Independent review and
+> independent merging remain mandatory. No self-merge.
+>
+> R-A95-1 and A10-RISK-01 remain OPEN.
+>
+> A9.9 remains strictly synthetic, with reference-only A7 handoff, no payment posting, no live transmission and no
+> financial adjudication.
+>
+> No further decision record is required unless a genuine implementation conflict emerges.
+>
+> Proceed with A9.9 and submit the complete engineering evidence for independent audit. A9.10 remains on hold until A9.9
+> receives FINAL ENGINEERING PASS and its merge is verified.
+
+### Timing disclosure
+
+- The architecture owner wrote on 23 December 2026: "Do not start A9.9 implementation or migrations until written
+  approval is issued." Decision Record v2 said that work starts only after that approval.
+- On **23 December 2026**, after v2 was submitted and before any answer to it, the head developer decided to start. This
+  register and a first draft of the code were written on the developer's machine on Decision Records v1 and v2.
+- The reply to v2 said: "Please wait for FINAL ARCHITECTURE APPROVAL before coding." On the head developer's decision the
+  local draft was then corrected to Decision Record v3, before v3 was submitted. Nothing had been committed or pushed.
+- **The start gate was breached. Compliance with "no implementation before written approval" is therefore not claimed.**
+- **Authorized exception, for A9.9 only:** the architecture owner allowed the existing local draft to be retained (decision
+  above, point 1). It sets no precedent. Every later module waits for written FINAL ARCHITECTURE APPROVAL before coding.
+- **Revised T005 criterion:** this register, with the approval in it, is the branch's first commit and changes
+  documentation only; every code, migration and test commit comes after it.
+- This disclosure stays in the register.
+
+## Governance exception
+
+- PR #122 (A9.8) was authored and merged by the same account, `sonamhussain`. This did not comply with the no-self-merge
+  instruction. GitHub shows no review on it, although the rule `protect-main` requires one.
+- The same two facts hold for PRs #114 to #122. The exception is recorded for all nine.
+- For A9.9, an independent account gives the approving review and makes the merge. Successful CI or the author's word is
+  not an authorization.
+- Before the merge, `protect-main` also requires approval of the last push, and its complete bypass configuration is shown
+  to the architecture owner.
+
+## Start gate
+
+1. A9.8 (`A9-RECONCILIATION-1`) has engineering FINAL PASS and is merged. **Done:** PR #122 as
+   `25db79dfc6ba4d92aaefafdc753bcb6cf6f0f55a`, parents `f957c24c77560992e682f1b53209a4cf94b2c2bb` and
+   `6dc36c5b47153371c73fa538100bbb8e3b48cd63`, tree `c3a6f5f45bce51bf6712c047fdb3efd452869bcd`. Code parity was accepted
+   by the architecture owner on 23 December 2026. There are 73 migrations.
+2. Build step 01: the owner readers are verified on that `main` (table below). **Done.** No owner-side change is needed.
+3. Written FINAL architecture approval: **granted** on 23 December 2026. The local draft precedes it, under the exception
+   above.
+
+## Dependencies (pinned at step 01)
+
+| Owner | Export (at `25db79d`, under `backend/src/modules/`) | Login | A9.9 must not |
+|---|---|---|---|
+| A6.7 | `findFreezeOwnership(id: string, db: DbClient = prisma)`, `claim-submission/claim-submission.repository.ts` | ordinary | choose another freeze |
+| A6.7 | `findFreezeById(id: string, db: DbClient = prisma)`, same file | ordinary | return or store frozen bytes |
+| A6.7 | `getFrozenSubmission(claimId: string, submissionId: string, tx: DbClient): Promise<FrozenSubmission \| null>`, `claim-submission/claim-submission.service.ts` | ordinary | change a freeze |
+| A9.6 | `findAttemptOwnership(attemptId: string, db: DbClient = prisma)`, `claims-exchange-transport/transport.repository.ts` | writer | judge history from it |
+| A9.6 | `getTransportAttemptOf(attemptId: unknown, tx: DbClient): Promise<TransportResult<AttemptView>>`, `claims-exchange-transport/transport.service.ts` | writer | create or invoke an attempt |
+| A9.5 | `getOutboxIntentOf(intentId: unknown, tx: DbClient): Promise<OutboxResult<OutboxIntentView>>`, `claims-exchange-outbox/outbox.service.ts` | writer | change an intent |
+
+A6.7's `packageSealSha256` and `sha256Hex`, and A9.4's `decodeFrozenPayload`, are used as pure functions. A6.9, A9.7, A9.8
+and every A7 module are not imported.
+
+## Decisions D01–D10
+
+| ID | Decision | Status |
+|---|---|---|
+| D01 | Synthetic SBN fixture only; no provider-origin input | As written |
+| D02 | Exact source/message idempotency and digest conflict | As written |
+| D03 | One exact A6.7 submission and A9.6 attempt per link | As written, plus C1 |
+| D04 | Unmapped or ambiguous fixture remains quarantined | As written |
+| D05 | Money strings never become financial amounts or balances | As written, plus C3 |
+| D06 | Two append-only tables; one atomic event and journal | As written, plus C2 |
+| D07 | Only A7 reference handoff; no automated A7 writer | As written |
+| D08 | Metadata-only API; no receiver, worker or upload | As written |
+| D09 | DB-conflict recovery never retries claim delivery | As written |
+| D10 | Future live import requires real schema, source rights and production gates | As written |
+
+## Write order (C1)
+
+1. Pre-read on the ordinary login, one READ ONLY snapshot: the frozen identity of exactly the path's submission.
+2. One SERIALIZABLE transaction on the writer login: lock the Claim, then the facility, `NOWAIT`; compare the frozen
+   identity with this snapshot; look up the exact message; read the attempt's organization, then its full history, then
+   its intent; compare them as below; insert the envelope, its interpretation and one journal row.
+3. A busy row is waited for outside the transaction, and both steps start again.
+
+### Identity comparison (v3, section 1)
+
+| Step | Compared | Facts |
+|---|---|---|
+| W8a | frozen identity, A9.5 and A9.6 | organization, facility, Claim, submission, payload digest, manifest digest, package seal |
+| W8b | freeze and A9.5 (by the SQL guard) | the version pair: `A6-SUBMISSION-1` with `A6-PAYLOAD-1`, or `A6-SUBMISSION-2` with `A6-PAYLOAD-2` |
+| W8c | A9.5 and A9.6 only | route, environment, profile version and fingerprint, release event, correction lineage |
+
+These are recorded facts. Whether they are still current is not judged again.
+
+### Insert guard by outcome (v3, section 2)
+
+- **Every insert:** the writer login, database time, the Claim and facility locks, an intact freeze with a legal version
+  pair, and the acting membership with its grant.
+- **Linked only:** W8a, W8b, W8c and a recorded `BEGIN_INVOCATION`.
+- **Quarantined and unsupported:** no attempt is judged, and `attempt_id` and the reference are NULL. The commit-time check
+  allows `attempt_id` exactly when the record is linked.
+
+## Closed result matrix (C3)
+
+| `binding_status` | `reason_code` | `attempt_id` | `handoff_reference` |
+|---|---|---|---|
+| `SYNTHETIC_LINKED_ONLY` | NULL or `LINE_REFERENCE_GAP` | set | `SYNREM.` and 32 uppercase hex |
+| `QUARANTINED` | `ATTEMPT_NOT_FOUND`, `SUBMISSION_MISMATCH`, `ATTEMPT_NOT_BEGUN` or `AMBIGUOUS_REFERENCE` | NULL | NULL |
+| `UNSUPPORTED_FORMAT` | `UNKNOWN_FIXTURE_VERSION` | NULL | NULL |
+
+A foreign or missing submission is one identical 404. A missing, contradictory or unsupported owner history is 409, with
+nothing written.
+
+## Dedicated writer (C2)
+
+- **Login:** `sbn_claims_remittance_writer`, credential `CLAIMS_REMITTANCE_DATABASE_URL`, provisioned and verified by
+  `provision-claims-remittance-writer.ts`. The migration fails closed without it.
+- **Privileges:** SELECT and INSERT on the two A9.9 tables and `audit_events`; SELECT on the four A9.5 and A9.6 intent,
+  attempt and event tables; EXECUTE on `claims_exchange_remittance_lock_row` and
+  `claims_exchange_remittance_freeze_matches`. Nothing else.
+- **Facility scope:** A1 has no facility-level membership. The guard proves that the facility belongs to the actor's
+  organization and is the facility frozen in the submission.
+- **Application login:** SELECT on the two tables, and nothing else of A9.9.
+- **Migration owner:** owns the tables and functions, so it can call them; revoking PUBLIC does not change that. The
+  functions only answer true or false. Its inserts are refused by the write boundary, its changes by the append-only
+  triggers. T123 proves this with a real non-superuser owner login that runs every migration on a scratch database.
+- **Limit:** a table owner can disable its own triggers and a superuser can do anything. R-A95-1 stays OPEN.
+
+## Implementation choices (head developer)
+
+1. **`fixture_contract`** names the contract under which the source is registered, always `SBN-SYN-REMIT-1`. An envelope
+   whose content names another version is told by its interpretation, `UNSUPPORTED_FORMAT`.
+2. **`attemptId` in the request** must be a lowercase UUID, exactly as it enters the hashed bytes. The path identifier is
+   accepted in either letter case, as on every A9 route.
+3. **An unregistered `fixtureId`** is a malformed request (400). A registry that differs from its pins is 409, and nothing
+   is written.
+4. **Checkpoint.** The attempt and intent identities enter the digest only when both owners were read and agree. A
+   quarantine for a missing or foreign attempt, or for another submission, covers the frozen identity and the source only.
+5. **Journal.** One `claims_exchange_remittance.recorded` entry per envelope, metadata only.
+6. **CI provisioning in this branch**, as for A9.8.
+7. **Nested regression.** Every original nested FAIL line is kept verbatim, categorized and re-proved, as in A9.8. The
+   words fixed by the package make some earlier catalog and permission scans report A9.9 for the first time. No earlier
+   suite is changed and nothing is renamed.
+
+## Boundaries and non-claims
+
+- No payer input, ERA, XML, upload, webhook, worker, queue, timer, network destination or provider call.
+- No posting, balance, settlement, adjudication or retry, and no frontend change.
+- No change to the A1–A9.8 owners or their applied migrations.
+- **R-A95-1 and A10-RISK-01 stay OPEN. Self-merge is prohibited.**
+
+## Open before submission
+
+1. Two official CI runs at one pushed HEAD, both 130/130, with E1–E8 PASS and the pull request open (T130).
+2. The independent approving account. T130 fails until it is named here.
+3. Last-push approval switched on, and the bypass configuration shown.
