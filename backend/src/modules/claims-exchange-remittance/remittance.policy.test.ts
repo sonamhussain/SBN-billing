@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { SOURCE_REFERENCE_PATTERN } from '../revenue-evidence/revenue-evidence.types.ts'
-import { checkpointSha256Of, handoffOf, interpretLines, interpretationOfRow, isDatabaseUnavailable, isVersionPair, sourceReferenceOf, type CheckpointFacts } from './remittance.policy.ts'
+import { checkpointSha256Of, handoffOf, interpretLines, interpretationOfRow, isDatabaseUnavailable, isFrozenVersionPair, isVersionPair, sourceReferenceOf, type CheckpointFacts } from './remittance.policy.ts'
 import { HANDOFF_KEYS } from './remittance.types.ts'
 
 const DIGEST = 'abcdef0123456789'.repeat(4)
@@ -12,6 +12,15 @@ test('only the two registered version pairs of a freeze are legal', () => {
   assert.equal(isVersionPair('A6-SUBMISSION-2', 'A6-PAYLOAD-2'), true)
   for (const [contract, schema] of [['A6-SUBMISSION-1', 'A6-PAYLOAD-2'], ['A6-SUBMISSION-2', 'A6-PAYLOAD-1'], ['A6-SUBMISSION-3', 'A6-PAYLOAD-3'], ['a6-submission-1', 'A6-PAYLOAD-1'], ['', ''], ['toString', 'toString']])
     assert.equal(isVersionPair(contract, schema), false)
+})
+
+test("the pair stored on the A9.5 intent must be legal and exactly the freeze's", () => {
+  const pairs = [['A6-SUBMISSION-1', 'A6-PAYLOAD-1'], ['A6-SUBMISSION-2', 'A6-PAYLOAD-2'], ['A6-SUBMISSION-1', 'A6-PAYLOAD-2'], ['A6-SUBMISSION-2', 'A6-PAYLOAD-1'], ['A6-SUBMISSION-9', 'A6-PAYLOAD-9']]
+  const accepted: string[] = []
+  for (const [submissionContractVersion, payloadSchemaVersion] of pairs)
+    for (const [submissionContract, payloadSchema] of pairs)
+      if (isFrozenVersionPair({ submissionContractVersion, payloadSchemaVersion }, { submissionContract, payloadSchema })) accepted.push(`${submissionContractVersion}/${payloadSchemaVersion} = ${submissionContract}/${payloadSchema}`)
+  assert.deepEqual(accepted, ['A6-SUBMISSION-1/A6-PAYLOAD-1 = A6-SUBMISSION-1/A6-PAYLOAD-1', 'A6-SUBMISSION-2/A6-PAYLOAD-2 = A6-SUBMISSION-2/A6-PAYLOAD-2'])
 })
 
 test('line references: exact, gap, and never a choice between duplicates', () => {

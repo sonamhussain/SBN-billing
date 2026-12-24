@@ -145,6 +145,7 @@ The architecture owner's decision, in full:
 | A6.7 | `getFrozenSubmission(claimId: string, submissionId: string, tx: DbClient): Promise<FrozenSubmission \| null>`, `claim-submission/claim-submission.service.ts` | ordinary | change a freeze |
 | A9.6 | `findAttemptOwnership(attemptId: string, db: DbClient = prisma)`, `claims-exchange-transport/transport.repository.ts` | writer | judge history from it |
 | A9.6 | `getTransportAttemptOf(attemptId: unknown, tx: DbClient): Promise<TransportResult<AttemptView>>`, `claims-exchange-transport/transport.service.ts` | writer | create or invoke an attempt |
+| A9.5 | `findIntentById(intentId: string, db: DbClient)`, `claims-exchange-outbox/outbox.repository.ts` | writer | judge anything but the stored version pair from it |
 | A9.5 | `getOutboxIntentOf(intentId: unknown, tx: DbClient): Promise<OutboxResult<OutboxIntentView>>`, `claims-exchange-outbox/outbox.service.ts` | writer | change an intent |
 
 A6.7's `packageSealSha256` and `sha256Hex`, and A9.4's `decodeFrozenPayload`, are used as pure functions. A6.9, A9.7, A9.8
@@ -178,7 +179,7 @@ and every A7 module are not imported.
 | Step | Compared | Facts |
 |---|---|---|
 | W8a | frozen identity, A9.5 and A9.6 | organization, facility, Claim, submission, payload digest, manifest digest, package seal |
-| W8b | freeze and A9.5 (by the SQL guard) | the version pair: `A6-SUBMISSION-1` with `A6-PAYLOAD-1`, or `A6-SUBMISSION-2` with `A6-PAYLOAD-2` |
+| W8b | freeze and A9.5 (by the service for every outcome, by the SQL guard again when linked) | the version pair: `A6-SUBMISSION-1` with `A6-PAYLOAD-1`, or `A6-SUBMISSION-2` with `A6-PAYLOAD-2` |
 | W8c | A9.5 and A9.6 only | route, environment, profile version and fingerprint, release event, correction lineage |
 
 These are recorded facts. Whether they are still current is not judged again.
@@ -188,7 +189,7 @@ These are recorded facts. Whether they are still current is not judged again.
 - **Every insert:** the writer login, database time, the Claim and facility locks, an intact freeze with a legal version
   pair, and the acting membership with its grant.
 - **Linked only:** W8a, W8b, W8c and a recorded `BEGIN_INVOCATION`.
-- **Quarantined and unsupported:** no attempt is judged, and `attempt_id` and the reference are NULL. The commit-time check
+- **Quarantined and unsupported:** the guard judges no attempt, because none is stored, and `attempt_id` and the reference are NULL. The commit-time check
   allows `attempt_id` exactly when the record is linked.
 
 ## Closed result matrix (C3)
@@ -233,6 +234,22 @@ nothing written.
    words fixed by the package make some earlier catalog and permission scans report A9.9 for the first time. No earlier
    suite is changed and nothing is renamed. A6.4 keeps no raw log of its own, so A9.9 also runs A6.4 once itself and reads
    its complete lines, and A6.3's as A6.4 prints them.
+
+8. **Two-run acceptance.** T126 is judged and printed after all other checks, for its own run only. The CI compare job states
+   the acceptance of both runs after they have finished; it fails unless each is a complete 130/130 and E1–E8 PASS.
+
+## Engineering review of 24 December 2026
+
+The architecture owner reviewed PR #123 at `91e9d42bbe86c37e6ed7fe92206c932b3520b2c8` and required corrections. The
+architecture stays accepted; no redesign was asked for.
+
+| # | Finding | Correction |
+|---|---|---|
+| 1 | A6.5 T074 failed in one of two executions | Diagnosed separately, with the actual locks, waits, outcomes and timestamps. A6.5 is not changed here |
+| 2 | W8b was not checked before `AMBIGUOUS_REFERENCE`, a defect of the first submission | The service compares the pair stored on the intent before any classification: 409, nothing written. T023 proves matching, mixed, mismatched and unknown pairs for four outcomes |
+| 3 | T126 passed in a run that was not complete; the register's SHA-256 left out trailing whitespace | Implementation choice 8; the hash is over the exact committed bytes (T128) |
+| 4 | The A6.2 and A7.1 replay filters left out a whole prefix | They leave out exactly the two approved tables by name |
+| 5 | The independent approver, last-push approval and the bypass configuration | Open, as listed below |
 
 ## Boundaries and non-claims
 

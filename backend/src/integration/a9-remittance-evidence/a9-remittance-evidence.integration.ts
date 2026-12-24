@@ -64,6 +64,7 @@ import {
   attempt,
   childEnv,
   clearConcurrencyProbes,
+  committedBlob,
   committedCode,
   committedFiles,
   committedProductionCodeOf,
@@ -155,6 +156,9 @@ const PROVISION_SCRIPT = 'backend/src/scripts/provision-claims-remittance-writer
 const PROVISION_COMMAND = 'node --env-file=.env src/scripts/provision-claims-remittance-writer.ts'
 // Implementation choice 6: the CI provisioning change travels in this branch, confined to this one workflow file.
 const CI_WORKFLOW = '.github/workflows/regression.yml'
+// Engineering review of 24 December 2026, point 3: the compare job itself states whether both runs are complete.
+const CI_COMPARE = 'tools/regression/ci-compare.mjs'
+const CI_COMPARE_README = 'tools/regression/README.md'
 const MIGRATION_NAME = '20261224090000_a9_9_claims_exchange_remittance'
 const MIGRATION_DIR = `backend/prisma/migrations/${MIGRATION_NAME}`
 const MIGRATION_FILE = `${MIGRATION_DIR}/migration.sql`
@@ -228,6 +232,7 @@ const OWNER_SIGNATURES: [string, string][] = [
   [`${MODULES}/claim-submission/claim-submission.service.ts`, 'getFrozenSubmission(claimId: string, submissionId: string, tx: DbClient): Promise<FrozenSubmission | null>'],
   [`${A96_DIR}/transport.repository.ts`, 'findAttemptOwnership(attemptId: string, db: DbClient = prisma)'],
   [`${A96_DIR}/transport.service.ts`, 'getTransportAttemptOf(attemptId: unknown, tx: DbClient): Promise<TransportResult<AttemptView>>'],
+  [`${A95_DIR}/outbox.repository.ts`, 'findIntentById(intentId: string, db: DbClient)'],
   [`${A95_DIR}/outbox.service.ts`, 'getOutboxIntentOf(intentId: unknown, tx: DbClient): Promise<OutboxResult<OutboxIntentView>>'],
 ]
 // The contract's vocabulary and fixtures, copied here from the package and Decision Record v2 so that the code is judged
@@ -1015,7 +1020,7 @@ async function main() {
   check(
     'T002',
     'Exact A9.5-A9.8 owner contracts verified',
-    ownersA9.files.length >= 30 && ownersA9.changed.length === 0 && blobMismatch.length === 0 && signatureProblems.length === 0 && OWNER_SIGNATURES.length === 6 && literalsOk,
+    ownersA9.files.length >= 30 && ownersA9.changed.length === 0 && blobMismatch.length === 0 && signatureProblems.length === 0 && OWNER_SIGNATURES.length === 7 && literalsOk,
     `all ${ownersA9.files.length} files of the four owners are byte-identical to main; the ${Object.keys(PINNED_BLOBS).length} pinned files are exactly those of the accepted merge ${A98_MERGE.slice(0, 7)}${blobMismatch.length ? ` — CHANGED: ${blobMismatch.map(([p]) => p).join(', ')}` : ''}; the ${OWNER_SIGNATURES.length} owner readers have the registered signatures in the merged source${signatureProblems.length ? ` — DIFFERENT: ${signatureProblems.join(', ')}` : ''}; the four contract literals are the merged ones`,
   )
   const modulesAt = (ref: string) => gitArgs(['ls-tree', '-d', '--name-only', '--full-tree', ref, 'backend/src/modules/']).split(/\r?\n/).filter(Boolean)
@@ -1107,7 +1112,7 @@ async function main() {
       Object.values(closed).every((m) => /claims_exchange_remittance_provisioning/.test(m)),
     `${headMigrationDirs.length} migrations = main's ${mainMigrationDirs.length} plus ${MIGRATION_NAME}; it creates exactly ${createdTables.join(' and ')}, alters no earlier table, changes no row and drops nothing; the working database holds no other new table (${branchTables.join(', ')}); without its writer it fails closed: ${Object.entries(closed).map(([name, m]) => `${name} ${/_provisioning/.test(m) ? 'refused' : 'NOT REFUSED'}`).join(', ')}; the provisioned writer passes`,
   )
-  const ownPath = (p: string) => MODULE_FILES.includes(p) || p.startsWith(`${HARNESS_DIR}/`) || p === MIGRATION_FILE || EXTENSION_POINTS.includes(p) || p === REGISTER_DOC || p === PROVISION_SCRIPT || p === CI_WORKFLOW
+  const ownPath = (p: string) => MODULE_FILES.includes(p) || p.startsWith(`${HARNESS_DIR}/`) || p === MIGRATION_FILE || EXTENSION_POINTS.includes(p) || p === REGISTER_DOC || p === PROVISION_SCRIPT || p === CI_WORKFLOW || p === CI_COMPARE || p === CI_COMPARE_README
   const outOfScope = changedPaths.filter((p) => !ownPath(p))
   const ownerTouched = changedPaths.filter((p) => /^backend\/src\/(modules|shared)\//.test(p) && !p.startsWith(`${MODULE_DIR}/`) && !EXTENSION_POINTS.includes(p))
   const diffLines = (path: string) => gitArgs(['diff', 'origin/main...HEAD', '--', `:(top)${path}`]).split(/\r?\n/)
@@ -1142,11 +1147,12 @@ async function main() {
   const REPLAY_SCRIPT = 'backend/src/scripts/verify-migration-replay.ts'
   const notAdditive = EXTENSION_POINTS.filter((p) => !['backend/package.json', REPLAY_SCRIPT, 'tools/regression/pr-suite.txt'].includes(p)).filter((p) => realRemovals(p).length > 0)
   // Two catalog filters of the replay script name every claim table and every revenue-like table; each gains the same term,
-  // which leaves out A9.9's own tables (verified by A9.9's own block), and changes in nothing else.
-  const REPLAY_FILTER = ' && !/^claims_exchange_remittance_/.test(table)'
+  // which leaves out exactly A9.9's two approved tables by name (verified by A9.9's own block), and changes in nothing else.
+  const REPLAY_FILTER = ' && !/^claims_exchange_remittance_(envelopes|interpretations)$/.test(table)'
+  const replayLeavesOut = ['envelopes', 'interpretations', 'payments', 'envelopes_archive', 'interpretations2', ''].map((t) => `claims_exchange_remittance_${t}`).filter((t) => /^claims_exchange_remittance_(envelopes|interpretations)$/.test(t))
   const replayAdded = added(REPLAY_SCRIPT)
   const replaySpans = removed(REPLAY_SCRIPT).map((line) => replayAdded.map((l) => insertedSpan(line, l)).find((span) => span === REPLAY_FILTER) ?? 'NOT THE A9.9 FILTER TERM')
-  const replayChangeOk = same(replaySpans, [REPLAY_FILTER, REPLAY_FILTER])
+  const replayChangeOk = same(replaySpans, [REPLAY_FILTER, REPLAY_FILTER]) && same(replayLeavesOut, [ENVS, INTERPS])
   const pkgHead = JSON.parse(committedText('backend/package.json') || '{}')
   const pkgMain = JSON.parse(committedText('backend/package.json', 'origin/main') || '{}')
   const scriptsAdded = Object.keys(pkgHead.scripts ?? {}).filter((k) => !(k in (pkgMain.scripts ?? {})))
@@ -1163,13 +1169,16 @@ async function main() {
   const workflowChangeOk =
     workflowRemoved.length === 1 && workflowRemoved.every((l) => /PROVISIONS=/.test(l)) && workflowAdded.length > 0 && workflowAdded.every((l) => l.trim().startsWith('#') || /PROVISIONS=/.test(l)) &&
     workflowAdded.some((l) => ['outbox', 'transport', 'inbound', 'reconciliation', 'remittance'].every((w) => l.includes(`src/scripts/provision-claims-${w}-writer.ts`)))
+  // The comparison tool keeps every line of its E1–E8 assertions and gains the acceptance statement beside them.
+  const assertionLines = (ref: string) => committedText(CI_COMPARE, ref).split(/\r?\n/).filter((l) => /^\s*(assert\(|'E\d'|const VERDICT|const GATES)/.test(l))
+  const compareChangeOk = assertionLines('origin/main').length >= 9 && same(assertionLines('HEAD'), assertionLines('origin/main')) && /ACCEPTANCE: BOTH RUNS COMPLETE/.test(committedText(CI_COMPARE))
   const moduleNow = committedFiles(MODULE_DIR)
   const migrationBytesOf = (ref: string, dirs: string[]) => sha256Of(Buffer.from(dirs.map((dir) => gitArgs(['show', `${ref}:${dir}/migration.sql`])).join('\n')))
   const oldMigrationsSame = migrationBytesOf('HEAD', mainMigrationDirs) === migrationBytesOf('origin/main', mainMigrationDirs)
   const untouchable = changedPaths.filter((p) => p.startsWith('frontend/') || /(^|\/)(package-lock\.json|bun\.lockb?|yarn\.lock|pnpm-lock\.yaml|\.npmrc|\.nvmrc)$/.test(p))
   const allowlistOk =
     changedPaths.length > 0 && outOfScope.length === 0 && ownerTouched.length === 0 && untouchable.length === 0 && sameSet(moduleNow, MODULE_FILES) && notAdditive.length === 0 && replayChangeOk && same(scriptsAdded, [SCRIPT]) && pkgHead.scripts?.[SCRIPT] === SCRIPT_COMMAND &&
-    same(scriptsChanged, ['test:unit']) && unitAppended && pkgRest(pkgHead) === pkgRest(pkgMain) && appAdded.length === 3 && appAdded.every((l) => APP_PATTERN.test(l)) && removed('backend/src/app.ts').length === 0 && prSuite === SCRIPT && workflowChangeOk
+    same(scriptsChanged, ['test:unit']) && unitAppended && pkgRest(pkgHead) === pkgRest(pkgMain) && appAdded.length === 3 && appAdded.every((l) => APP_PATTERN.test(l)) && removed('backend/src/app.ts').length === 0 && prSuite === SCRIPT && workflowChangeOk && compareChangeOk
   check(
     'T008',
     'Earlier migration checksums unchanged',
@@ -1368,6 +1377,43 @@ async function main() {
   const plants = await plantedFacts()
   const recorded23: Record<string, string> = {}
   for (const [name, statements] of Object.entries(plants)) if (/profile|release_event|lineage/.test(name)) recorded23[name] = await judged(statements, frozenAF, source21)
+  // W8b — the version pair stored on the intent, at the decision itself and for every outcome that names a bound attempt. The
+  // insert guard sees the attempt of a linked envelope only, so an ambiguous one is protected by this decision alone.
+  const ownStored: [string, string] = [frozenAF.submissionContractVersion, frozenAF.payloadSchemaVersion]
+  const storedPairs: Record<string, [string, string]> = {
+    'the matching pair': ownStored, 'the other legal pair': [otherPair[0], otherPair[1]], "the freeze's contract with the other schema": [ownStored[0], otherPair[1]], "the other contract with the freeze's schema": [otherPair[0], ownStored[1]], 'an unknown pair': ['A6-SUBMISSION-9', 'A6-PAYLOAD-9'],
+  }
+  const frozenAP23 = await frozenOf(AP.submissionId)
+  const versionCases: Record<string, { frozen: FrozenIdentity; source: StagedSource; intentId: string; expected: RegExp }> = {
+    linked: { frozen: frozenAF, source: source21, intentId: AF.intentId, expected: /^NEW\/SYNTHETIC_LINKED_ONLY\/null\/linked\// },
+    'a line gap': { frozen: frozenAF, source: sourceOf(AF.submissionId, 'T023-GAP', AF.attemptId, 'T054-LINE-GAP'), intentId: AF.intentId, expected: /^NEW\/SYNTHETIC_LINKED_ONLY\/LINE_REFERENCE_GAP\/linked\// },
+    'an ambiguous reference': { frozen: frozenAF, source: sourceOf(AF.submissionId, 'T023-TWICE', AF.attemptId, 'S07-DUPLICATE-LINE'), intentId: AF.intentId, expected: /^NEW\/QUARANTINED\/AMBIGUOUS_REFERENCE\/unlinked\// },
+    'an attempt not begun': { frozen: frozenAP23, source: sourceOf(AP.submissionId, 'T023-PREPARED', AP.attemptId), intentId: AP.intentId, expected: /^NEW\/QUARANTINED\/ATTEMPT_NOT_BEGUN\/unlinked\// },
+  }
+  const pairPlant = async (intentId: string, pair: [string, string]): Promise<Array<[string, ...unknown[]]>> => [...(await dropChecks(INTENTS)), [`UPDATE ${INTENTS} SET submission_contract = $2, payload_schema = $3 WHERE id = $1::uuid`, intentId, pair[0], pair[1]]]
+  const versions23: string[] = []
+  const versionWrong23: string[] = []
+  for (const [outcome, c] of Object.entries(versionCases)) {
+    const undamaged = await decide(c.frozen, c.source)
+    for (const [name, pair] of Object.entries(storedPairs)) {
+      const got = await judged(await pairPlant(c.intentId, pair), c.frozen, c.source)
+      versions23.push(`${outcome} with ${name}`)
+      if (!(pair === ownStored ? c.expected.test(undamaged) && got === undamaged : got === 'CLAIMS_REMITTANCE_INTEGRITY/VERSION_PAIR')) versionWrong23.push(`${outcome} with ${name}: ${got.slice(0, 90)}`)
+    }
+  }
+  // A quarantine that never reads this submission's own intent keeps its answer: the contradiction is not the caller's to learn.
+  const [foreignPlant, othersFrozen] = [await pairPlant(AF.intentId, storedPairs['the other legal pair']), await frozenOf(AM.submissionId)]
+  const kept23 = {
+    'another submission': [othersFrozen, sourceOf(AM.submissionId, 'T023-OTHER', AF.attemptId), /^NEW\/QUARANTINED\/SUBMISSION_MISMATCH\/unlinked\//],
+    'a missing attempt': [frozenAF, sourceOf(AF.submissionId, 'T023-MISSING', MISSING), /^NEW\/QUARANTINED\/ATTEMPT_NOT_FOUND\/unlinked\//],
+    'an unsupported format': [frozenAF, sourceOf(AF.submissionId, 'T023-FORMAT', AF.attemptId, 'S08-UNKNOWN-VERSION'), /^NEW\/UNSUPPORTED_FORMAT\/UNKNOWN_FIXTURE_VERSION\/unlinked\//],
+  } as const
+  for (const [name, [frozen, source, expected]] of Object.entries(kept23)) {
+    const [undamaged, got] = [await decide(frozen, source), await judged(foreignPlant, frozen, source)]
+    if (!expected.test(undamaged) || got !== undamaged) versionWrong23.push(`${name}: ${got.slice(0, 90)}`)
+  }
+  // The write step refuses on that decision before its first insert.
+  const refusedFirst23 = /const decision = await decideStagingOf\(frozen, source, tx\)\s+if \(!decision\.ok\) throw new RemitRefusal\(decision\)[\s\S]*await insertEnvelope\(/.test(serviceCode)
   const [chain23] = await prisma.$queryRawUnsafe<{ ok: boolean }[]>(
     `SELECT bool_and(a.submission_id = i.submission_id AND a.payload_sha256 = i.payload_sha256 AND a.manifest_sha256 = i.manifest_sha256 AND a.package_seal_sha256 = i.package_seal_sha256 AND a.profile_version_id = i.profile_version_id AND a.profile_fingerprint_sha256 = i.profile_fingerprint_sha256 AND a.release_event_id = i.release_event_id
        AND a.correction_lineage_digest = i.correction_lineage_digest AND f.submission_contract_version = i.submission_contract AND f.payload_schema_version = i.payload_schema) AS ok
@@ -1376,8 +1422,8 @@ async function main() {
   check(
     'T023',
     'Outbox submission and hashes equal A9.5',
-    Object.keys(digests23).length === 6 && Object.values(digests23).every(isIntegrity) && isIntegrity(other23) && Object.keys(recorded23).length === 9 && Object.values(recorded23).every(isIntegrity) && chain23.ok && same(await remitDigest(), before21),
-    `for every linked envelope the submission and the three digests are equal in A9.5 and A9.6, as are the profile version and fingerprint, the release event and the correction lineage, and the intent's version pair is the freeze's; in transactions that were rolled back, one changed value at a time in the attempt or the intent, or an intent of another submission, is refused with 409 (${integrityText({ ...digests23, 'intent submission': other23, ...recorded23 })}); nothing was recorded`,
+    Object.keys(digests23).length === 6 && Object.values(digests23).every(isIntegrity) && isIntegrity(other23) && Object.keys(recorded23).length === 9 && Object.values(recorded23).every(isIntegrity) && versions23.length === 20 && versionWrong23.length === 0 && refusedFirst23 && chain23.ok && same(await remitDigest(), before21),
+    `for every linked envelope the submission and the three digests are equal in A9.5 and A9.6, as are the profile version and fingerprint, the release event and the correction lineage, and the intent's version pair is the freeze's; in transactions that were rolled back, one changed value at a time in the attempt or the intent, or an intent of another submission, is refused with 409 (${integrityText({ ...digests23, 'intent submission': other23, ...recorded23 })}); the pair stored on the intent, planted matching, the other legal one, mixed both ways and unknown, for ${Object.keys(versionCases).join(', ')}: ${versionWrong23.length ? `WRONG ${versionWrong23.join('; ')}` : `the matching pair keeps each outcome and its checkpoint, and each of the ${versions23.length - Object.keys(versionCases).length} others is a 409 (VERSION_PAIR) before any classification and before any insert; ${Object.keys(kept23).join(', ')} stay quarantined or unsupported as before`}; nothing was recorded`,
   )
   const scope24 = {
     'attempt facility': await judged([[`UPDATE ${ATTEMPTS} SET facility_id = $2::uuid WHERE id = $1::uuid`, AF.attemptId, F2.id]], frozenAF, source21), 'intent facility': await judged([[`UPDATE ${INTENTS} SET facility_id = $2::uuid WHERE id = $1::uuid`, AF.intentId, F2.id]], frozenAF, source21),
@@ -3049,7 +3095,7 @@ async function main() {
     'T124',
     'T001-T130 each expected and observed PASS',
     same(printedIds(), expectedIds(123)) && state.printed.filter((line) => /^\[A9\.9\] T\d{3} /.test(line)).every((line) => / \.{3,} (PASS|FAIL) - .{12,}/.test(line)),
-    `T001–T123 were each printed exactly once, in order, each with PASS or FAIL and what was observed; T124–T130 follow, and the summary requires exactly 130 passing checks`,
+    `T001–T123 were each printed exactly once, in order, each with PASS or FAIL and what was observed; T124–T130 follow, T126 last of all, and the summary requires exactly 130 passing checks`,
   )
   const earlierRuns = readdirSync('.').filter((name) => /^a99-nested-a98-A99-\d{13}\.log$/.test(name)).map((name) => name.replace(/^a99-nested-a98-|\.log$/g, '')).filter((id) => id !== runId)
   const fixturesOfThisRun = (await prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM claims WHERE id = ANY($1::uuid[]) AND created_at >= $2`, stagedClaims.map((c) => c.claimId), runStartedAt))[0].n
@@ -3072,13 +3118,6 @@ async function main() {
       .sort()
   const contractsAdded = contractsAt('HEAD').filter((c) => !contractsAt('origin/main').includes(c))
   const contractsLost = contractsAt('origin/main').filter((c) => !contractsAt('HEAD').includes(c))
-  const failedBefore126 = state.failed
-  check(
-    'T126',
-    'Both runs exactly 130/130',
-    failedBefore126 === 0 && state.passed === 125 && same(contractsAdded, CONTRACTS_ADDED) && contractsLost.length === 0,
-    `this run: ${state.passed} of the 125 checks before this one PASS, ${failedBefore126} FAIL; the contract registry is main's ${contractsAt('origin/main').length} literals plus exactly ${contractsAdded.join(', ') || 'none'}${contractsLost.length ? ` — LOST: ${contractsLost.join(', ')}` : ''}; the second official run must show the same (E1–E8)`,
-  )
   const TRACKING = `${a99Branch}...origin/${a99Branch}`
   const trackingNow = git('status -sb').split(/\r?\n/)[0]
   const dirtyNow = git('status --porcelain').split(/\r?\n/).filter(Boolean)
@@ -3157,10 +3196,14 @@ async function main() {
     ...[...a98Digests.entries()].map(([name, sha]) => ({ name, by: 'A9.8', expected: sha })),
   ]
   const evidenceSources = sources.map((s) => ({ ...s, actual: existsSync(s.name) ? sha256Of(readFileSync(s.name)) : 'MISSING' }))
+  // The exact committed bytes, final newline included. The text used elsewhere has its trailing whitespace removed.
+  const registerBytes = committedBlob(REGISTER_DOC)
+  const registerSha = sha256Of(registerBytes)
+  const registerExact = registerBytes.length > 0 && registerBytes.length === Number(gitArgs(['cat-file', '-s', `HEAD:${REGISTER_DOC}`]))
   const registerText = [
     `A9.9 — evidence source register, run ${runId} at HEAD ${headNow} (branch ${a99Branch}, tree ${treeOf(headNow)})`,
-    `contracts ${REMIT_CONTRACT}, ${HANDOFF_CONTRACT}; register ${REGISTER_DOC} SHA-256 ${sha256Of(Buffer.from(registerAtHead, 'utf8'))}`,
-    `verdicts T001–T${String(verdictRecord.length).padStart(3, '0')}: ${verdictRecord.filter((v) => v.endsWith('PASS')).length} PASS, ${verdictRecord.filter((v) => v.endsWith('FAIL')).length} FAIL; SHA-256 ${verdictSha}`,
+    `contracts ${REMIT_CONTRACT}, ${HANDOFF_CONTRACT}; register ${REGISTER_DOC} SHA-256 ${registerSha}`,
+    `verdicts of the ${verdictRecord.length} checks before T128 (T126 is judged last): ${verdictRecord.filter((v) => v.endsWith('PASS')).length} PASS, ${verdictRecord.filter((v) => v.endsWith('FAIL')).length} FAIL; SHA-256 ${verdictSha}`,
     `server log ${serverLogPath ?? 'NOT FOUND'}; ${ciRun}`,
     ...evidenceSources.map((s) => `${s.name}\tproduced by ${s.by}\tSHA-256 ${s.actual}${s.actual === s.expected ? '' : ` (expected ${s.expected})`}`),
     '',
@@ -3170,11 +3213,11 @@ async function main() {
   check(
     'T128',
     'Original SHA-256 log manifests verified',
-    ownDigests.every((d) => d.sha !== 'MISSING') && sha256Of(Buffer.from(a98Chain.output)) === ownDigests[0].sha && sha256Of(Buffer.from(evidenceText)) === ownDigests[1].sha && sha256Of(Buffer.from(registerText)) === ownDigests[ownDigests.length - 1].sha &&
+    registerExact && registerText.includes(registerSha) && ownDigests.every((d) => d.sha !== 'MISSING') && sha256Of(Buffer.from(a98Chain.output)) === ownDigests[0].sha && sha256Of(Buffer.from(evidenceText)) === ownDigests[1].sha && sha256Of(Buffer.from(registerText)) === ownDigests[ownDigests.length - 1].sha &&
       evidenceSources.every((s) => s.actual === s.expected && s.actual !== 'MISSING') && a98Digests.size >= 3 && evidenceSources.every((s) => registerText.includes(s.name)),
-    `${ownDigests.map((d) => `backend/${d.name} ${d.sha}`).join('; ')}; each re-read from disk equals what this run wrote; all ${evidenceSources.length - ownLogs.length} logs A9.8 named with a digest are kept and match it; backend/${registerLog} lists all ${evidenceSources.length} sources`,
+    `${ownDigests.map((d) => `backend/${d.name} ${d.sha}`).join('; ')}; each re-read from disk equals what this run wrote; all ${evidenceSources.length - ownLogs.length} logs A9.8 named with a digest are kept and match it; backend/${registerLog} lists all ${evidenceSources.length} sources and the approval register's SHA-256 ${registerSha} over its ${registerBytes.length} exact committed bytes`,
   )
-  const recordComplete = same(verdictRecord.map((v) => v.slice(0, 4)), expectedIds(127)) && registerText.includes(verdictSha) && registerText.includes(headNow)
+  const recordComplete = same(verdictRecord.map((v) => v.slice(0, 4)), expectedIds(127).filter((id) => id !== 'T126')) && registerText.includes(verdictSha) && registerText.includes(headNow)
   check(
     'T129',
     'E1-E8 compare; nested differences explained',
@@ -3186,7 +3229,7 @@ async function main() {
         ? `cause not re-proved on this branch: ${unproved.map((e) => `${levelKey(e)} ${e.id}`).join(', ').slice(0, 400)}`
         : unattributed.length > 0
           ? `pg client warnings in the nested logs with no originating suite: ${unattributed.map((w) => `${w.name}:${w.line}`).join(', ').slice(0, 300)}`
-          : `all ${nestedEvidence.length} original nested FAIL lines of ${levels.size} levels (A9.8 ${a98Top.length}; ${nestedEvidence.filter((e) => e.cut).length} cut by their parent) are kept verbatim in backend/${evidenceLog}, each a written rule of its own suite and check (${categoryCounts}) whose cause is re-proved on this branch; ${nestedWarnings.length} inherited pg client warning(s) are kept with their originating suite (${[...new Set(nestedWarnings.map((w) => w.origin))].join(', ') || 'none'}); this run's comparable record (HEAD, tree, contract, verdicts T001–T127, SHA-256 ${verdictSha.slice(0, 12)}…) is in backend/${registerLog} for the CI compare job, which requires 0 divergent verdicts`,
+          : `all ${nestedEvidence.length} original nested FAIL lines of ${levels.size} levels (A9.8 ${a98Top.length}; ${nestedEvidence.filter((e) => e.cut).length} cut by their parent) are kept verbatim in backend/${evidenceLog}, each a written rule of its own suite and check (${categoryCounts}) whose cause is re-proved on this branch; ${nestedWarnings.length} inherited pg client warning(s) are kept with their originating suite (${[...new Set(nestedWarnings.map((w) => w.origin))].join(', ') || 'none'}); this run's comparable record (HEAD, tree, contract, verdicts T001–T125 and T127, SHA-256 ${verdictSha.slice(0, 12)}…) is in backend/${registerLog} for the CI compare job, which requires 0 divergent verdicts`,
   )
   const merged = gitOk(`merge-base --is-ancestor ${headNow} origin/main`)
   const branchMerges = gitArgs(['rev-list', '--merges', 'origin/main..HEAD']).split(/\r?\n/).filter(Boolean)
@@ -3256,6 +3299,17 @@ async function main() {
     `${pullStatus} (API read ${tokenUsed ? "with the CI job's read-only token" : 'anonymously'}); tree ${treeOf(headNow).slice(0, 12)}; this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}): it is never merged by its author; the independent approving account in the register is ${approver || 'NOT NAMED YET'} and the PR's author is ${author || 'not known'}${independent ? '' : ' — NO INDEPENDENT APPROVAL IS SHOWN'}; the register keeps R-A95-1 and A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
   )
 
+  // Judged and printed after every other check, so that it can only pass when the whole run does. One run never proves the
+  // other: the two-run acceptance is the compare job's own statement, made after both runs have finished.
+  const others126 = { passed: state.passed, failed: state.failed }
+  const everyOther126 = expectedIds(130).filter((id) => id !== 'T126')
+  check(
+    'T126',
+    'Both runs exactly 130/130',
+    others126.failed === 0 && others126.passed === 129 && same(printedIds(), everyOther126) && same(contractsAdded, CONTRACTS_ADDED) && contractsLost.length === 0,
+    `this run, judged after all other checks: ${others126.passed} of the other 129 PASS, ${others126.failed} FAIL; the contract registry is main's ${contractsAt('origin/main').length} literals plus exactly ${contractsAdded.join(', ') || 'none'}${contractsLost.length ? ` — LOST: ${contractsLost.join(', ')}` : ''}; this is one run only and establishes no two-run acceptance: the compare job states that after both runs have finished, and only when each is a complete 130/130 and E1–E8 PASS`,
+  )
+
   say(`\n[${TAG}] run ${runId} — HEAD ${git('rev-parse HEAD')}`)
   if (state.failures.length > 0) {
     say(`[${TAG}] ${state.failures.length} FAILED:`)
@@ -3263,7 +3317,7 @@ async function main() {
   }
   if (state.notApplicable > 0) say(`[${TAG}] ${state.notApplicable} nested item(s) reported N/A with an explicit reason (never a substantive check)`)
   say(`[${TAG}] automated summary: ${state.passed}/${state.passed + state.failed} PASS`)
-  say(state.failed === 0 && state.passed === 130 ? `[${TAG}] A9.9 ENGINEERING ACCEPTANCE COMPLETE (engineering only; synthetic remittance evidence is never a payment, an adjudication or a receivable)` : `[${TAG}] A9.9 FINAL FAIL`)
+  say(state.failed === 0 && state.passed === 130 ? `[${TAG}] A9.9 RUN COMPLETE, 130/130 (this run only; the two-run acceptance is stated by the compare job; engineering only; synthetic remittance evidence is never a payment, an adjudication or a receivable)` : `[${TAG}] A9.9 FINAL FAIL`)
   if (state.failed > 0 || state.passed !== 130) process.exitCode = 1
 }
 

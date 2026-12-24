@@ -656,7 +656,7 @@ async function main() {
     // So are the two A9.9 claims-exchange remittance evidence tables, owned and verified by their own block below.
     const claimTables = [
       ...new Set(
-        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table) && !/^claims_exchange_reconciliation_/.test(table) && !/^claims_exchange_remittance_/.test(table)),
+        replay.columns.map((line) => line.split('.')[0]).filter((table) => /^claim/.test(table) && !/^claim_(pricing|draft|review)_/.test(table) && !/^claim_freeze/.test(table) && !/^claim_correction/.test(table) && !/^claims_exchange_profile_/.test(table) && !/^claims_exchange_outbox_/.test(table) && !/^claims_exchange_transport_/.test(table) && !/^claims_exchange_inbound_/.test(table) && !/^claims_exchange_reconciliation_/.test(table) && !/^claims_exchange_remittance_(envelopes|interpretations)$/.test(table)),
       ),
     ].sort()
     check(
@@ -1086,7 +1086,7 @@ async function main() {
       revenueColumns.length === a71Columns.length && revenueColumns.every((column) => a71Columns.includes(column)),
       revenueColumns.length === 0 ? 'the column catalog did not reach the table, so this absence is unproven' : revenueColumns.filter((column) => !a71Columns.includes(column)).join(', '),
     )
-    const revenueTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /revenue|remittance|payment|receivable|adjudicat|denial|settlement|posting/.test(table) && !/^claims_exchange_remittance_/.test(table)))].sort()
+    const revenueTables = [...new Set(replay.columns.map((line) => line.split('.')[0]).filter((table) => /revenue|remittance|payment|receivable|adjudicat|denial|settlement|posting/.test(table) && !/^claims_exchange_remittance_(envelopes|interpretations)$/.test(table)))].sort()
     check(
       'the A7.1 tables are exactly revenue_source_evidence after a clean replay',
       JSON.stringify(revenueTables) === JSON.stringify(['revenue_source_evidence']),

@@ -22,6 +22,15 @@ const VERSION_PAIRS: Readonly<Record<string, string>> = { 'A6-SUBMISSION-1': 'A6
 export const isVersionPair = (submissionContract: string, payloadSchema: string): boolean =>
   Object.hasOwn(VERSION_PAIRS, submissionContract) && VERSION_PAIRS[submissionContract] === payloadSchema
 
+// W8b — the pair stored on the A9.5 intent is a legal one and exactly the freeze's.
+export const isFrozenVersionPair = (
+  frozen: Pick<FrozenIdentity, 'submissionContractVersion' | 'payloadSchemaVersion'>,
+  stored: { submissionContract: string; payloadSchema: string },
+): boolean =>
+  isVersionPair(stored.submissionContract, stored.payloadSchema) &&
+  stored.submissionContract === frozen.submissionContractVersion &&
+  stored.payloadSchema === frozen.payloadSchemaVersion
+
 // The interpretation of a bound, begun attempt from the line references alone. A repeated reference is never resolved by
 // choosing one; a reference the exact freeze does not have is a source gap, not a monetary difference.
 export function interpretLines(lines: readonly Pick<FixtureLine, 'lineRef'>[], frozenSequences: readonly number[]): Interpretation {

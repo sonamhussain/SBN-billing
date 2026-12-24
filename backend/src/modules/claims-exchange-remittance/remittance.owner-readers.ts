@@ -9,11 +9,12 @@ import type { DbClient } from '../../shared/database/database.types.ts'
 import { packageSealSha256, sha256Hex } from '../claim-evidence/claim-evidence.hash.ts'
 import { findFreezeById, findFreezeOwnership } from '../claim-submission/claim-submission.repository.ts'
 import { getFrozenSubmission } from '../claim-submission/claim-submission.service.ts'
+import { findIntentById } from '../claims-exchange-outbox/outbox.repository.ts'
 import { getOutboxIntentOf } from '../claims-exchange-outbox/outbox.service.ts'
 import { findAttemptOwnership } from '../claims-exchange-transport/transport.repository.ts'
 import { getTransportAttemptOf } from '../claims-exchange-transport/transport.service.ts'
 import { decodeFrozenPayload } from '../dubai-claim-mapping/map.decoder.ts'
-import { isVersionPair } from './remittance.policy.ts'
+import { isFrozenVersionPair, isVersionPair } from './remittance.policy.ts'
 import { SYNTHETIC_ENVIRONMENT, SYNTHETIC_ROUTE_TYPE, type FrozenIdentity, type OwnerHead } from './remittance.types.ts'
 
 export type FrozenRead = { ok: true; value: FrozenIdentity } | { ok: false; reason: 'MISSING' } | { ok: false; reason: 'INTEGRITY'; check: string }
@@ -73,10 +74,13 @@ export type AttemptRead =
 // is read, so a damaged history there answers exactly like a missing attempt. Then A9.6 and A9.5 each reduce their full
 // event history. Then (Decision Record v3, section 1):
 //   W8a  the identities and digests are equal in the frozen identity, A9.5 and A9.6;
+//   W8b  the version pair stored on the A9.5 intent is the freeze's. A9.5's reader answer does not carry it, so it is read
+//        from A9.5's own exported record of the same intent in the same transaction;
 //   W8c  the facts A6.7 does not have — route, environment, profile version and fingerprint, release event and correction
 //        lineage — are equal between A9.5 and A9.6. They are the recorded facts A9.6 copied from the intent; whether they are
 //        still current is not judged again.
-// W8b, the version pair stored on the A9.5 intent, is not in A9.5's reader answer; the insert guard compares it.
+// All three are judged before any interpretation, so a contradiction is a 409 for every outcome that names this attempt. The
+// insert guard compares them again, but only for a linked envelope: a quarantined one does not store the attempt.
 export async function readBoundAttempt(frozen: FrozenIdentity, attemptId: string, tx: DbClient): Promise<AttemptRead> {
   const ownership = await findAttemptOwnership(attemptId, tx)
   if (ownership?.organizationId !== frozen.organizationId) return { kind: 'NOT_FOUND' }
@@ -100,6 +104,8 @@ export async function readBoundAttempt(frozen: FrozenIdentity, attemptId: string
       fact.packageSealSha256 === frozen.packageSealSha256,
   )
   if (!same) return { kind: 'BROKEN', check: 'IDENTITY_CHAIN' }
+  const stored = await findIntentById(intent.intentId, tx)
+  if (!stored || !isFrozenVersionPair(frozen, stored)) return { kind: 'BROKEN', check: 'VERSION_PAIR' }
   const sameRecorded =
     attempt.routeType === intent.routeType &&
     attempt.environment === intent.environment &&
