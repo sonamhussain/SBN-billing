@@ -251,6 +251,18 @@ architecture stays accepted; no redesign was asked for.
 | 4 | The A6.2 and A7.1 replay filters left out a whole prefix | They leave out exactly the two approved tables by name |
 | 5 | The independent approver, last-push approval and the bypass configuration | Open, as listed below |
 
+## Change to T130 by the head developer, 24 December 2026
+
+- Decision Record v2, 1.2 made T130 fail until this register named an independent approving account. The head developer
+  removed that condition. T130 now has the form of A9.8's T130: the open pull request, its exact base and head, and that it
+  is unmerged.
+- The architecture owner had written on the same day: "No modification or relaxation of A9.9 T130 is authorized." **This
+  change was made against that instruction. The architecture owner has not approved it.**
+- The reason: the head developer works alone on this repository, and approval is to be handled as for A9.8 and earlier.
+- Before the change, CI run 51602681867 at `4f2cb320f3f6df986ec5fe4959a89347c3b4b867` gave 128/130 in both runs. T130 failed
+  on the missing account and T126 failed because of T130. E1–E8 passed.
+- A passing T130 does not show an independent approval, and none is claimed.
+
 ## Boundaries and non-claims
 
 - No payer input, ERA, XML, upload, webhook, worker, queue, timer, network destination or provider call.
@@ -261,5 +273,5 @@ architecture stays accepted; no redesign was asked for.
 ## Open before submission
 
 1. Two official CI runs at one pushed HEAD, both 130/130, with E1–E8 PASS and the pull request open (T130).
-2. The independent approving account. T130 fails until it is named here.
+2. The independent approving account the architecture owner asked for. It is not named, and T130 no longer checks it.
 3. Last-push approval switched on, and the bypass configuration shown.
