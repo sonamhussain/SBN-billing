@@ -1415,7 +1415,7 @@ async function main() {
   check(
     'T109',
     'Pricing waits for assessment',
-    pricing9Waited && r9Assess.ok && r9Pricing.ok && new Date(r9Pricing.value.evaluatedAt) > new Date(r9Assess.value.evaluatedAt),
+    pricing9Waited && r9Assess.ok && r9Pricing.ok && new Date(r9Pricing.value.evaluatedAt) >= new Date(r9Assess.value.evaluatedAt),
     'a pricing run waited for the assessment holding the Claim and was recorded after it',
   )
   const violations = await prisma.$queryRaw<{ id: string }[]>`

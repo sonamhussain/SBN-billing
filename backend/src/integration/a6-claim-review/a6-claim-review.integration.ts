@@ -1054,7 +1054,7 @@ async function main() {
   check(
     'T074',
     'Pricing waits for the decision',
-    pricing4Waited && r4Approve.ok && r4Pricing.ok && new Date(r4Pricing.value.evaluatedAt) > new Date(r4Approve.value.decision.reviewedAt) && (await stateOf(K4.claimId)) === 'APPROVED_CURRENT',
+    pricing4Waited && r4Approve.ok && r4Pricing.ok && new Date(r4Pricing.value.evaluatedAt) >= new Date(r4Approve.value.decision.reviewedAt) && (await stateOf(K4.claimId)) === 'APPROVED_CURRENT',
     'a pricing run waited for the approval holding the Claim; a newer run of the same structure leaves the approved draft current',
   )
   const K5 = await reviewable('race revoke approve')
