@@ -20,7 +20,7 @@ The equivalence of this method with the unmemoized chain was verified for A8.10 
 ## GitHub Actions (`.github/workflows/regression.yml`)
 - **Runs:**
   - by hand ("Run workflow": choose a branch and a top-level suite);
-  - on every pull request to `main` from this repository (the suite comes from `pr-suite.txt`; a module PR updates that file to its own suite).
+  - on every pull request to `main` from this repository (the suite comes from `pr-suite.txt`; a module PR updates that file to its own suite). The FE-04.1 frontend PR suite runs the frontend production build and lint in both independent jobs.
 - **Runner:** Linux, Node 24.19.0, and Postgres 18.6 in Docker under the same container name, `sbn-billing-db-1`. The database is restored from the encrypted snapshot `ci-db.dump.enc`.
 - **Two independent acceptance runs + a comparison** (A9.1 packet v3 §13). Each workflow run has three jobs:
   - `regression (run 1)` and `regression (run 2)`: the same suite at the same HEAD, each on its own fresh runner, its own database restored from the snapshot, and its own **empty** memo folder. Neither job can see the other's memo. Each fails on its own if its suite fails.

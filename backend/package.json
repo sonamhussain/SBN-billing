@@ -67,6 +67,7 @@
     "test:a6:claim-foundation": "node --env-file=.env src/integration/a6-claim-foundation/a6-claim-foundation.integration.ts",
     "test:a6:claim-line-diagnosis": "node --env-file=.env src/integration/a6-claim-line-diagnosis/a6-claim-line-diagnosis.integration.ts",
     "test:a6:claim-pricing": "node --env-file=.env src/integration/a6-claim-pricing/a6-claim-pricing.integration.ts",
+    "test:fe:04.1": "node ../tools/regression/fe04-1-frontend.mjs",
     "test:a6:claim-draft": "node --env-file=.env src/integration/a6-claim-draft/a6-claim-draft.integration.ts",
     "test:a6:claim-review": "node --env-file=.env src/integration/a6-claim-review/a6-claim-review.integration.ts",
     "test:a6:canonical-payload": "node --env-file=.env src/integration/a6-canonical-payload/a6-canonical-payload.integration.ts",
