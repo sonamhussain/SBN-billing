@@ -15,6 +15,6 @@ export function recordReadiness(validationRunId: string) {
   return apiRequest<ReadinessAssessment>(`/api/validation-runs/${validationRunId}/readiness-assessments`, { method: 'POST', body: '{}' })
 }
 
-export function getA6Handoff(assessmentId: string) {
-  return apiRequest<PreClaimA6Handoff>(`/api/pre-claim-readiness-assessments/${assessmentId}/a6-handoff`)
+export function getA6Handoff(assessmentId: string, signal?: AbortSignal) {
+  return apiRequest<PreClaimA6Handoff>(`/api/pre-claim-readiness-assessments/${assessmentId}/a6-handoff`, { signal })
 }

@@ -1,5 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { usePermission } from '../../shared/auth/usePermission.ts'
+import { useOrganization } from '../../shared/organization/useOrganization.ts'
 import {
   getClinician,
   getDiagnosisCode,
@@ -20,11 +21,17 @@ import {
 
 const MASTER_STALE_MS = 5 * 60_000
 
-function useMasterList<T>(organizationId: string, kind: string, permission: string, enabled: boolean, load: (organizationId: string) => Promise<T[]>) {
+function useMasterList<T>(
+  organizationId: string,
+  kind: string,
+  permission: string,
+  enabled: boolean,
+  load: (organizationId: string, signal: AbortSignal) => Promise<T[]>,
+) {
   const permitted = usePermission().can(permission)
   const query = useQuery({
     queryKey: ['encounter-lookup', organizationId, kind] as const,
-    queryFn: () => load(organizationId),
+    queryFn: ({ signal }) => load(organizationId, signal),
     enabled: enabled && permitted && organizationId !== '',
     staleTime: MASTER_STALE_MS,
   })
@@ -41,22 +48,25 @@ export const useDiagnosisCodeOptions = (organizationId: string, enabled: boolean
   useMasterList(organizationId, 'diagnosis-codes', 'diagnosisCode.read', enabled, listDiagnosisCodes)
 
 export function useFacilityAssignments(clinicianId: string) {
+  const { organizationId } = useOrganization()
   const permitted = usePermission().can('clinicianAssignment.read')
   const query = useQuery({
-    queryKey: ['clinician-facility-assignments', clinicianId] as const,
-    queryFn: () => listFacilityAssignments(clinicianId),
-    enabled: permitted && clinicianId !== '',
+    queryKey: ['clinician-facility-assignments', organizationId, clinicianId] as const,
+    queryFn: ({ signal }) => listFacilityAssignments(clinicianId, signal),
+    enabled: permitted && organizationId !== '' && clinicianId !== '',
   })
   return { ...query, permitted }
 }
 
 // A label is a display aid only. It never falls back to a raw identifier.
-function useLabel(kind: string, id: string | null, permission: string, load: (id: string) => Promise<string>) {
+function useLabel(kind: string, id: string | null, permission: string, load: (id: string, signal: AbortSignal) => Promise<string>) {
+  const { organizationId } = useOrganization()
   const permitted = usePermission().can(permission)
+  const targetId = id ?? ''
   const query = useQuery({
-    queryKey: ['encounter-label', kind, id] as const,
-    queryFn: () => load(id as string),
-    enabled: permitted && id !== null && id !== '',
+    queryKey: ['encounter-label', organizationId, kind, targetId] as const,
+    queryFn: ({ signal }) => load(targetId, signal),
+    enabled: permitted && organizationId !== '' && targetId !== '',
     staleTime: MASTER_STALE_MS,
   })
   if (id === null || id === '') return null
@@ -66,12 +76,13 @@ function useLabel(kind: string, id: string | null, permission: string, load: (id
 
 // Names for several Facilities at once (a Clinician's recorded assignments), sharing the per-ID cache.
 export function useFacilityNames(ids: readonly string[]) {
+  const { organizationId } = useOrganization()
   const permitted = usePermission().can('facility.read')
   const results = useQueries({
     queries: ids.map((id) => ({
-      queryKey: ['encounter-label', 'facility', id] as const,
-      queryFn: async () => (await getFacility(id)).name,
-      enabled: permitted,
+      queryKey: ['encounter-label', organizationId, 'facility', id] as const,
+      queryFn: async ({ signal }) => (await getFacility(id, signal)).name,
+      enabled: permitted && organizationId !== '',
       staleTime: MASTER_STALE_MS,
     })),
   })
@@ -84,21 +95,21 @@ export function useFacilityNames(ids: readonly string[]) {
 }
 
 export const useClinicianName = (id: string | null) =>
-  useLabel('clinician', id, 'clinician.read', async (value) => (await getClinician(value)).displayName)
+  useLabel('clinician', id, 'clinician.read', async (value, signal) => (await getClinician(value, signal)).displayName)
 export const useFacilityName = (id: string | null) =>
-  useLabel('facility', id, 'facility.read', async (value) => (await getFacility(value)).name)
+  useLabel('facility', id, 'facility.read', async (value, signal) => (await getFacility(value, signal)).name)
 export const useServiceName = (id: string | null) =>
-  useLabel('service', id, 'service.read', async (value) => {
-    const service = await getService(value)
+  useLabel('service', id, 'service.read', async (value, signal) => {
+    const service = await getService(value, signal)
     return `${service.internalCode} — ${service.displayName}`
   })
 export const useProcedureCodeName = (id: string | null) =>
-  useLabel('procedure-code', id, 'procedure_code.read', async (value) => {
-    const procedure = await getProcedureCode(value)
+  useLabel('procedure-code', id, 'procedure_code.read', async (value, signal) => {
+    const procedure = await getProcedureCode(value, signal)
     return `${procedure.internalCode} — ${procedure.displayName}`
   })
 export const useDiagnosisCodeName = (id: string | null) =>
-  useLabel('diagnosis-code', id, 'diagnosisCode.read', async (value) => {
-    const code = await getDiagnosisCode(value)
+  useLabel('diagnosis-code', id, 'diagnosisCode.read', async (value, signal) => {
+    const code = await getDiagnosisCode(value, signal)
     return `${code.code} — ${code.displayName}`
   })

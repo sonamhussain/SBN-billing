@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useOrganization } from '../../shared/organization/useOrganization.ts'
 import { contextKeys } from '../encounter-context/encounter-context.queries.ts'
 import { addEncounterDiagnosis, listEncounterDiagnoses, removeEncounterDiagnosis, reorderEncounterDiagnoses } from './encounter-diagnosis.api.ts'
 
@@ -6,32 +7,34 @@ import { addEncounterDiagnosis, listEncounterDiagnoses, removeEncounterDiagnosis
 // cached list; every mutation also refetches the billing context.
 
 export const diagnosisKeys = {
-  byEncounter: (encounterId: string) => ['encounter-diagnoses', encounterId] as const,
+  byEncounter: (organizationId: string, encounterId: string) => ['encounter-diagnoses', organizationId, encounterId] as const,
 }
 
 export function useEncounterDiagnoses(encounterId: string, enabled: boolean) {
+  const { organizationId } = useOrganization()
   return useQuery({
-    queryKey: diagnosisKeys.byEncounter(encounterId),
-    queryFn: async () => (await listEncounterDiagnoses(encounterId)).items,
-    enabled: enabled && encounterId !== '',
+    queryKey: diagnosisKeys.byEncounter(organizationId, encounterId),
+    queryFn: async ({ signal }) => (await listEncounterDiagnoses(encounterId, signal)).items,
+    enabled: enabled && organizationId !== '' && encounterId !== '',
   })
 }
 
 export function useDiagnosisMutations(encounterId: string) {
+  const { organizationId } = useOrganization()
   const client = useQueryClient()
   const refreshContext = () => client.invalidateQueries({ queryKey: contextKeys.detail(encounterId) })
 
   const add = useMutation({
     mutationFn: (diagnosisCodeId: string) => addEncounterDiagnosis(encounterId, diagnosisCodeId),
     onSuccess: async () => {
-      await Promise.all([client.invalidateQueries({ queryKey: diagnosisKeys.byEncounter(encounterId) }), refreshContext()])
+      await Promise.all([client.invalidateQueries({ queryKey: diagnosisKeys.byEncounter(organizationId, encounterId) }), refreshContext()])
     },
   })
 
   const reorder = useMutation({
     mutationFn: (encounterDiagnosisIds: string[]) => reorderEncounterDiagnoses(encounterId, encounterDiagnosisIds),
     onSuccess: async (result) => {
-      client.setQueryData(diagnosisKeys.byEncounter(encounterId), result.items)
+      client.setQueryData(diagnosisKeys.byEncounter(organizationId, encounterId), result.items)
       await refreshContext()
     },
   })
@@ -39,7 +42,7 @@ export function useDiagnosisMutations(encounterId: string) {
   const remove = useMutation({
     mutationFn: (encounterDiagnosisId: string) => removeEncounterDiagnosis(encounterDiagnosisId),
     onSuccess: async (result) => {
-      client.setQueryData(diagnosisKeys.byEncounter(encounterId), result.items)
+      client.setQueryData(diagnosisKeys.byEncounter(organizationId, encounterId), result.items)
       await refreshContext()
     },
   })

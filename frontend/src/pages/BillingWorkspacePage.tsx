@@ -5,24 +5,29 @@ import { CommercialContextSummary } from '../features/commercial-context/Commerc
 import { EligibilitySection } from '../features/eligibility/EligibilitySection.tsx'
 import { useEncounter } from '../features/encounter/encounter.queries.ts'
 import type { Encounter } from '../features/encounter/encounter.types.ts'
+import { ClaimSection } from '../features/claim/ClaimSection.tsx'
 import { BillingContextSummary } from '../features/encounter-context/BillingContextSummary.tsx'
 import { isContextConflict } from '../features/encounter-context/context-conflict.ts'
 import { useEncounterBillingContext } from '../features/encounter-context/encounter-context.queries.ts'
 import { EvidenceSection } from '../features/evidence/EvidenceSection.tsx'
 import { ReadinessSection } from '../features/readiness/ReadinessSection.tsx'
+import type { ReadinessAssessment } from '../features/readiness/readiness.types.ts'
 import { ValidationSection } from '../features/validation/ValidationSection.tsx'
 import { usePermission } from '../shared/auth/usePermission.ts'
+import { useOrganization } from '../shared/organization/useOrganization.ts'
 import { formatDateOnly } from '../shared/format/date.ts'
 import { PageHeader } from '../shared/layout/PageHeader.tsx'
 import { RecordSection } from '../shared/ui/RecordSection.tsx'
 import { Skeleton } from '../shared/ui/Skeleton.tsx'
+import { useState } from 'react'
 
-// FE-04 — the permanent Billing Lifecycle Workspace for one Encounter: context, coverage & authorization,
-// evidence, commercial context, validation and readiness, as sections. It presents the A5 pre-claim
-// history and offers only explicit, permission-gated actions owned by the backend. It never submits,
-// approves, prices or creates a claim. Future A6–A8 sections extend this page.
+// FE-04 — the permanent Billing Lifecycle Workspace for one Encounter. A6.1–A6.3 stop at saved pricing:
+// this page does not assess, approve, freeze, release, correct or submit a claim.
 
 function BillingWorkspace({ encounter }: { encounter: Encounter }) {
+  const { organizationId } = useOrganization()
+  const [selectedAssessment, setSelectedAssessment] = useState<ReadinessAssessment | null>(null)
+  const [validationGeneration, setValidationGeneration] = useState(0)
   const { can } = usePermission()
   const contextReadable = can('encounterBillingContext.read')
   const context = useEncounterBillingContext(encounter.id, contextReadable)
@@ -52,9 +57,21 @@ function BillingWorkspace({ encounter }: { encounter: Encounter }) {
 
       <CommercialContextSummary encounterId={encounter.id} readable={can('preClaimCommercialContext.read')} />
 
-      <ValidationSection encounterId={encounter.id} blocked={blocked} />
+      <ValidationSection
+        encounterId={encounter.id}
+        blocked={blocked}
+        onValidationSuccess={() => {
+          setSelectedAssessment(null)
+          setValidationGeneration((generation) => generation + 1)
+        }}
+      />
 
-      <ReadinessSection encounterId={encounter.id} />
+      <ReadinessSection key={`${encounter.id}:${validationGeneration}`} encounterId={encounter.id} onSelectForClaim={setSelectedAssessment} />
+      <ClaimSection
+        key={`${organizationId}:${encounter.id}:${validationGeneration}:${selectedAssessment?.id ?? ''}`}
+        encounterId={encounter.id}
+        selectedAssessment={selectedAssessment}
+      />
     </>
   )
 }

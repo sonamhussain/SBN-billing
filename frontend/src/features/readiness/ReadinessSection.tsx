@@ -29,7 +29,15 @@ function ReasonList({ title, items }: { title: string; items: ReadinessReasonRef
   )
 }
 
-function AssessmentRow({ assessment, runLabel }: { assessment: ReadinessAssessment; runLabel: string }) {
+function AssessmentRow({
+  assessment,
+  runLabel,
+  onSelectForClaim,
+}: {
+  assessment: ReadinessAssessment
+  runLabel: string
+  onSelectForClaim: (assessment: ReadinessAssessment) => void
+}) {
   const [open, setOpen] = useState(false)
   const [handoff, setHandoff] = useState(false)
   const detail = useReadinessDetail(assessment.id, open)
@@ -67,9 +75,14 @@ function AssessmentRow({ assessment, runLabel }: { assessment: ReadinessAssessme
       {assessment.state === 'READY_FOR_REVIEW' && (
         <PermissionGate permission="preClaimA6Handoff.read">
           <div className="mt-2 space-y-2">
-            <Button type="button" className={secondaryButton} onClick={() => setHandoff(!handoff)}>
-              {handoff ? 'Hide A6 handoff' : 'View A6 handoff'}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" className={secondaryButton} onClick={() => setHandoff(!handoff)}>
+                {handoff ? 'Hide A6 handoff' : 'View A6 handoff'}
+              </Button>
+              <Button type="button" className={secondaryButton} onClick={() => onSelectForClaim(assessment)}>
+                Use assessment for claim
+              </Button>
+            </div>
             {handoff && <A6HandoffSummary assessmentId={assessment.id} />}
           </div>
         </PermissionGate>
@@ -78,7 +91,13 @@ function AssessmentRow({ assessment, runLabel }: { assessment: ReadinessAssessme
   )
 }
 
-export function ReadinessSection({ encounterId }: { encounterId: string }) {
+export function ReadinessSection({
+  encounterId,
+  onSelectForClaim,
+}: {
+  encounterId: string
+  onSelectForClaim: (assessment: ReadinessAssessment) => void
+}) {
   const { can } = usePermission()
   const readiness = useEncounterReadiness(encounterId, can('preClaimReadiness.read'))
   const runs = useValidationRuns(encounterId, can('validationRun.read'))
@@ -105,7 +124,12 @@ export function ReadinessSection({ encounterId }: { encounterId: string }) {
         ) : (
           <ul className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
             {readiness.data.map((assessment) => (
-              <AssessmentRow key={assessment.id} assessment={assessment} runLabel={runLabel(assessment.validationRunId)} />
+            <AssessmentRow
+              key={assessment.id}
+              assessment={assessment}
+              runLabel={runLabel(assessment.validationRunId)}
+              onSelectForClaim={onSelectForClaim}
+            />
             ))}
           </ul>
         ))}
