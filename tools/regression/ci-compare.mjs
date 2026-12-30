@@ -1,7 +1,8 @@
 // Compares the two independent acceptance runs of one workflow run and verifies their memoized-nested evidence.
 // Usage: node ci-compare.mjs <evidence folder of run 1> <evidence folder of run 2> [expected HEAD]
-// Prints a Markdown report and exits 1 if any assertion fails. It judges the evidence, not the suite's own result:
-// each regression job's own Result step already fails when its suite fails.
+// Prints a Markdown report. E1–E8 judge the evidence, not the suite's own result, which each regression job's own Result step
+// judges. After them comes the acceptance of the two runs together: both finished, each with every check of the suite PASS.
+// Exits 1 if an assertion fails or the acceptance is not established, so a green compare job always means both.
 //
 // Assertions (A9.1 packet v3 §13):
 //   E1  each run's evidence is complete and every file matches its SHA256SUMS.txt entry
@@ -161,7 +162,17 @@ if (differences.length || onlyOne.length) {
   say('</details>')
 }
 const failed = results.filter((r) => !r.ok)
+// The acceptance: in each finished run the summary is N/N, exactly N checks were printed, and every one of them is a PASS.
+const complete = top.map((t, i) => {
+  const [, passed, total] = t.summary.match(/automated summary: (\d+)\/(\d+) PASS/) ?? []
+  const notPassed = [...t.own].filter(([, verdict]) => verdict !== 'PASS').map(([key]) => key.split(' ')[1])
+  const ok = Boolean(total) && Number(total) > 0 && passed === total && t.own.size === Number(total) && notPassed.length === 0 && runs[i].identity.exit === '0' && Boolean(runs[i].identity.finishedAt)
+  return { ok, total, text: `${runs[i].label} ${total ? `${passed}/${total}` : 'without a summary'}${notPassed.length ? ` (not PASS: ${notPassed.join(', ')})` : ''}, exit ${runs[i].identity.exit ?? 'unknown'}` }
+})
+const accepted = failed.length === 0 && complete.every((c) => c.ok) && complete[0].total === complete[1].total
 say()
 say(failed.length ? `**ACCEPTANCE EVIDENCE NOT VERIFIED:** ${failed.map((r) => r.id).join(', ')}` : '**ACCEPTANCE EVIDENCE VERIFIED:** E1–E8 PASS')
+say()
+say(`**${accepted ? 'ACCEPTANCE: BOTH RUNS COMPLETE' : 'ACCEPTANCE: NOT ESTABLISHED'}:** ${complete.map((c) => c.text).join('; ')}`)
 console.log(out.join('\n'))
-process.exit(failed.length ? 1 : 0)
+process.exit(accepted ? 0 : 1)

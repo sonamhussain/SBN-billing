@@ -330,6 +330,10 @@ export const permissionCodes = [
   'claimsReconciliation.open',
   'claimsReconciliation.record',
   'claimsReconciliation.read',
+  // A9.9 - synthetic remittance evidence: staging one registered internal fixture, and reading the recorded metadata and
+  // its reference-only A7 handoff. Neither posts, adjudicates, or writes an A7 record.
+  'remittanceEvidence.stage',
+  'remittanceEvidence.read',
 ] as const
 
 export type PermissionCode = (typeof permissionCodes)[number]
