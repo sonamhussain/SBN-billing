@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
 import { usePermission } from '../../shared/auth/usePermission.ts'
+import { structureConflict as hasStructureConflict } from './claim-state.ts'
 import { useOrganization } from '../../shared/organization/useOrganization.ts'
 import { useEncounterActivities } from '../encounter-activity/encounter-activity.queries.ts'
 import type { EncounterActivity } from '../encounter-activity/encounter-activity.types.ts'
@@ -127,6 +128,7 @@ export function ClaimStructure({
   writesBlocked,
   onBusyChange,
   onStructureChanged,
+  onDataConflictChange,
 }: {
   encounterId: string
   claimId: string
@@ -135,6 +137,7 @@ export function ClaimStructure({
   writesBlocked: boolean
   onBusyChange: (busy: boolean) => void
   onStructureChanged: () => void
+  onDataConflictChange: (blocked: boolean) => void
 }) {
   const { organizationId } = useOrganization()
   const { can } = usePermission()
@@ -176,6 +179,11 @@ export function ClaimStructure({
     (error) => error instanceof ApiClientError && (error.status === 403 || error.status === 404),
   )
   const hasSourceError = activities.isError || encounterDiagnoses.isError
+  const dataConflict = hasStructureConflict({
+    linesError: lines.isError,
+    diagnosesError: diagnoses.isError,
+    sourceError: hasSourceError,
+  })
   const editBlocked = !writable || writesBlocked || busy || hasSourceError
   const linesBlocked = editBlocked || !canReadLines || lines.isFetching || lines.isError
   const diagnosesBlocked = editBlocked || !canReadDiagnoses || diagnoses.isFetching || diagnoses.isError
@@ -195,6 +203,11 @@ export function ClaimStructure({
     !diagnoses.isError && !encounterDiagnoses.isError && diagnoses.data !== undefined && encounterDiagnoses.data !== undefined
   const activitySourceWritable = writable && !writesBlocked && canReadLines && canReadActivities &&
     !lines.isError && !activities.isError && lines.data !== undefined && activities.data !== undefined
+
+  useEffect(() => {
+    onDataConflictChange(dataConflict)
+    return () => onDataConflictChange(false)
+  }, [dataConflict, onDataConflictChange])
 
   const withFailure = async (action: () => Promise<void>) => {
     setFailure('')

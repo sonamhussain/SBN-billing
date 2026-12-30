@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PricingRun } from './claim.types.ts'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiClientError } from '../../shared/api/client.ts'
@@ -10,6 +10,7 @@ import { Button } from '../../shared/ui/Button.tsx'
 import { EmptyState } from '../../shared/ui/EmptyState.tsx'
 import { Skeleton } from '../../shared/ui/Skeleton.tsx'
 import { claimKeys, useCreatePricingRun, usePricingRun, usePricingRuns } from './claim.queries.ts'
+import { pricingRunData } from './claim-state.ts'
 
 const secondaryButton = 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
 
@@ -43,7 +44,16 @@ export function PricingHistory({
     create.error && typeof create.error === 'object' && 'code' in create.error ? String(create.error.code) : ''
   const isContextUnresolved = requestErrorCode === 'PRICING_COMMERCIAL_CONTEXT_UNRESOLVED'
   const visibleRuns = readable && !isInaccessible(runs.error) ? runs.data : undefined
-  const selectedRunData = (readable && !isInaccessible(selected.error) ? selected.data : undefined) ?? createdRun
+  const selectedRunData = pricingRunData(
+    readable,
+    selected.error,
+    selected.data,
+    selectedRunId,
+    createdRun,
+    isInaccessible,
+  )
+
+  useEffect(() => () => onBusyChange(false), [onBusyChange])
 
   return (
     <section className="space-y-3 border-t border-slate-200 pt-4" aria-labelledby="pricing-history-title">

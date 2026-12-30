@@ -6,6 +6,7 @@ const frontend = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 const checks = [
   ['T001', 'Frontend TypeScript and production build', 'build'],
   ['T002', 'Frontend lint', 'lint'],
+  ['T003', 'FE-04.1 state regression tests', 'test'],
 ]
 
 let passed = 0
