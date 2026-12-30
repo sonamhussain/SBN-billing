@@ -3276,11 +3276,10 @@ async function main() {
       ].filter(Boolean)
     : []
   const pullVerified = originIsRepo && pull !== null && pullMismatches.length === 0
-  // Decision Record v2, 1.2: the register names the independent account that approves and merges. Until it does, or when
-  // the PR's author is that account, this check fails.
-  const approver = registerFlat.match(/\*\*Independent approving account:\*\* `([A-Za-z0-9-]+)`/)?.[1] ?? ''
+  // This check has the form of A9.8's T130: the open PR, its exact base and head, and that it is unmerged. Decision Record
+  // v2, 1.2 also failed it until the register named an independent approving account. The head developer removed that
+  // condition on 24 December 2026; the register records it. The approval is therefore reported here as not checked.
   const author = pull?.user?.login ?? ''
-  const independent = approver !== '' && author !== '' && approver.toLowerCase() !== author.toLowerCase()
   const pullStatus = !originIsRepo
     ? `origin is not ${PR_REPO}, so no PR can be verified`
     : openPulls === null
@@ -3295,8 +3294,8 @@ async function main() {
   check(
     'T130',
     'Open PR exact base/head and no self-merge',
-    pullVerified && independent && branchMerges.length === 0 && !merged && dirtyNow.length === 0 && registerFlat.includes('**R-A95-1 and A10-RISK-01 stay OPEN. Self-merge is prohibited.**'),
-    `${pullStatus} (API read ${tokenUsed ? "with the CI job's read-only token" : 'anonymously'}); tree ${treeOf(headNow).slice(0, 12)}; this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}): it is never merged by its author; the independent approving account in the register is ${approver || 'NOT NAMED YET'} and the PR's author is ${author || 'not known'}${independent ? '' : ' — NO INDEPENDENT APPROVAL IS SHOWN'}; the register keeps R-A95-1 and A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
+    pullVerified && branchMerges.length === 0 && !merged && dirtyNow.length === 0 && registerFlat.includes('**R-A95-1 and A10-RISK-01 stay OPEN. Self-merge is prohibited.**'),
+    `${pullStatus} (API read ${tokenUsed ? "with the CI job's read-only token" : 'anonymously'}); tree ${treeOf(headNow).slice(0, 12)}; this branch holds no merge commit and HEAD is not yet on main (${merged ? 'MERGED' : 'unmerged'}); the PR's author is ${author || 'not known'}; an independent approval is not checked here and none is claimed (head developer's change of 24 December 2026, in the register); the register keeps R-A95-1 and A10-RISK-01 OPEN; formal owner acceptance is separate from this output`,
   )
 
   // Judged and printed after every other check, so that it can only pass when the whole run does. One run never proves the
