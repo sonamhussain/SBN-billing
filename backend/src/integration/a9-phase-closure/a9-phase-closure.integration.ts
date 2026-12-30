@@ -2853,7 +2853,8 @@ async function main() {
     ['a scratch password', scratchOwner.secret], ['a scratch password', scratchApp.secret], ...members.map((m): [string, string] => ['a session token', decodeURIComponent(m.cookie.split('=').slice(1).join('=')).split(';')[0]]),
   ]
   // A value shorter than twelve characters is an ordinary word in a development environment and proves nothing either way.
-  const secrets = secretList.filter(([, s]) => s.length >= 12)
+  // A writer password is always searched for from eight characters on: all five must be, whatever their length.
+  const secrets = secretList.filter(([name, s]) => s.length >= (name.endsWith('writer password') ? 8 : 12))
   const secretsIn = (text: string) => [...new Set(secrets.filter(([, s]) => text.includes(s)).map(([name]) => name))]
   const agBytes = Buffer.from((await freezeRow(AG.submissionId)).bytes)
   const RAW = [agBytes.toString('base64').slice(0, 48), agBytes.toString('hex').slice(0, 48), agBytes.toString('utf8').slice(0, 48), '"syntheticAmount"', '731946205']
@@ -3135,7 +3136,8 @@ async function main() {
     `${levels117.map(levelText).join(' | ')}; A7.10 is read from backend/${a710Name || '(not found)'}, and its failures are those the digest-verified logs above it print`,
   )
   // The CRG checkpoints. CRG-01 defers what later packages were to prove: the validation, receipt and freeze part of it is
-  // CRG-01B's, and every one of those must PASS there.
+  // CRG-01B's, and every one of those must PASS there. CRG-01 has 139 checks: 56 deferred, 5 blocked, 78 judged. CRG-G08
+  // fails on a branch that adds a table and passes on this one, which adds none, so 70 PASS here and 8 are written rules.
   type CrgLine = { id: string; verdict: string }
   const crgLines = (text: string, tag: string): CrgLine[] =>
     text.split(/\r?\n/).flatMap((line) => {
@@ -3159,7 +3161,7 @@ async function main() {
     'T118',
     'CRG validation/receipt/freeze invariants remain materially true',
     immaterial.length === 0 && crgUnruled.length === 0 && crgUnproved.length === 0 && bLines.length === 64 && new Set(bLines.map((l) => l.id)).size === 64 && idsWith(bLines, 'PASS').length + idsWith(bLines, 'FAIL').length === 64 && idsWith(aLines, 'DEFERRED').length === 56 && idsWith(aLines, 'BLOCKED').length === 5 &&
-      new Set(aLines.map((l) => l.id)).size === aLines.length && idsWith(aLines, 'PASS').length === 69 && idsWith(aLines, 'N/A').length + idsWith(aLines, 'EXCEPTION').length === 0,
+      new Set(aLines.map((l) => l.id)).size === aLines.length && idsWith(aLines, 'PASS').length === 70 && idsWith(aLines, 'PASS').includes('CRG-G08') && idsWith(aLines, 'N/A').length + idsWith(aLines, 'EXCEPTION').length === 0,
     `CRG-01B: ${MATERIAL.length} checks of validation, receipts, handoff and freeze (CRG-051 to CRG-090, rollback, exact HEAD, 5xx and its gates) ${immaterial.length === 0 ? 'all PASS' : `— NOT PASS: ${immaterial.join(', ')}`}; PASS/FAIL/DEFERRED/BLOCKED ${countsOf118(bLines)} in CRG-01B and ${countsOf118(aLines)} in CRG-01, whose deferred and blocked items stay as accepted; every failure is a written rule proved again here${crgUnruled.length || crgUnproved.length ? ` — NOT SO: ${[...crgUnruled, ...crgUnproved].slice(0, 6).join(', ')}` : ''}`,
   )
   // The nested evidence: every original FAIL line of every level, verbatim, with its suite, reason, rule and re-proof, and
@@ -3299,7 +3301,7 @@ async function main() {
   const appliedCount = Number((replay.output.match(/(\d+) migrations applied cleanly/) ?? [])[1] ?? -1)
   const replaySummary = (replay.output.match(/(\d+) passed, (\d+) failed/) ?? []).slice(1).map(Number)
   // No migration rewritten: each file at HEAD is main's, and each hashes to what this database recorded when it applied it.
-  const migrationFile = (dir: string) => `backend/prisma/migrations/${dir}/migration.sql`
+  const migrationFile = (dir: string) => `${dir}/migration.sql`
   const rewritten = headMigrationDirs.filter((dir) => objectAt('HEAD', migrationFile(dir)) === '' || objectAt('HEAD', migrationFile(dir)) !== objectAt('origin/main', migrationFile(dir)))
   check(
     'T123',

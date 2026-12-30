@@ -93,8 +93,9 @@ const RULE_SPEC: Record<string, Record<string, string>> = {
   // A9.8's own branch, HEAD, scope and aggregate checks on this branch: T004 its module, which is not new here, T005 its register's first
   // commit, T006/T125/T127 its branch and HEAD, T007 its migration and the A9.9 tables, T008 the A9.10 paths outside
   // its allowlist, T119/T126/T129 the nested failures it cannot re-prove against its own facts (re-proved here against
-  // A9.10's) and, in T126, the contract registry, T130 its PR.
-  'A9.8': { 'SCOPE new-module': 'T004', 'BRANCH merged-package': 'T005', 'HEAD head': 'T006 T125 T127', 'SCOPE migration+tables': 'T007', 'SCOPE diff': 'T008', 'AGGREGATE aggregate': 'T119 T129', 'AGGREGATE aggregate+contract': 'T126', 'HEAD pr': 'T130' },
+  // A9.10's) and, in T126, the contract registry, T123 the one migration it expects its own branch to add (this branch adds
+  // none; its other clauses are judged on this branch's paths and schema), T130 its PR.
+  'A9.8': { 'SCOPE new-module': 'T004', 'BRANCH merged-package': 'T005', 'HEAD head': 'T006 T125 T127', 'SCOPE migration+tables': 'T007', 'SCOPE diff': 'T008', 'AGGREGATE aggregate': 'T119 T129', 'SCOPE migration+diff+models': 'T123', 'AGGREGATE aggregate+contract': 'T126', 'HEAD pr': 'T130' },
   // A9.7's own: T005 its register's first commit, T006/T123/T128 its branch and HEAD, T007 the A9.8 and A9.9 tables in the
   // working database, T009 the A9.10 paths outside its allowlist, T010 its module, which is not new here, T020/T089 the later harnesses
   // staging synthetic evidence through its internal call, T095/T100 the A9.8 tables it states do not exist yet, T124/T126
