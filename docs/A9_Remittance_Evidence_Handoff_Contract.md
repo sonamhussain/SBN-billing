@@ -287,8 +287,8 @@ developer then asked to keep the changed T130 and to merge from their own accoun
    - How GitHub allowed it: the ruleset `protect-main` requires one approval, but its bypass list held the role `Repository
      admin`, allowed for pull requests only (seen on 30 December 2026). The author is the repository's administrator.
    - The accepted technical correction is not reverted.
-   - Corrected on 30 December 2026 at 09:55 UTC: the bypass list of `protect-main` is empty and last-push approval is on. One
-     approval stays required, and it is dismissed by a later push.
+   - On 30 December 2026 at 09:55 UTC the bypass list of `protect-main` was emptied and last-push approval was turned on. This
+     did not last: see "Merge of PR #123" below.
 
 The architecture owner's instructions of 30 December 2026:
 - A change to an approved acceptance condition needs written authorization before it is made.
@@ -304,6 +304,41 @@ The architecture owner's instructions of 30 December 2026:
 - The reason: the head developer is the only developer of this repository and wants to merge from their own account after the
   architecture owner's written pass.
 - A passing T130 does not show an independent approval, and none is claimed. This change gives no permission to merge.
+- The architecture owner did not accept this change either (30 December 2026). It is undone by the corrective work below.
+
+## Merge of PR #123, 30 December 2026
+
+- The head developer merged PR #123 from their own account, `sonamhussain`, on 30 December 2026 at 11:28:07 UTC, with the
+  administrator bypass and with no review on GitHub.
+- Merge commit `2a3eab7326335c8ee4f687132b11b2a474226317`, parents `86ad12adce7f3f2f181cdaa19cf839b035e0a4c1` and
+  `1cc3bcd9f9be2727383310c5309b7d8c4bdfaa23`. Its tree `d98fae09d6aed8afa30224033be72b5fff1d5970` is identical to the tree of the
+  tested HEAD.
+- **The merge was not authorized. It was made before a FINAL ENGINEERING PASS and against the architecture owner's written
+  instruction of the same day.**
+- For the merge the `Repository admin` bypass was put back. Last-push approval and the dismissal of stale approvals were off at
+  that time. Both have been on again since 11:45 UTC.
+- CI run 52731110732 at `1cc3bcd` gave 130/130 in both runs and E1–E8 PASS, with the changed T130. With the approved T130 the
+  same code gives 128/130 as long as no independent approving account is named.
+
+The architecture owner's decision after the merge (30 December 2026):
+
+> 1\. A9.9 FINAL ENGINEERING PASS — NO
+>
+> The functional implementation and technical evidence are satisfactory.
+>
+> The merged code may remain provisionally on main. Do not revert the implementation or rewrite repository history.
+>
+> This does not constitute retrospective approval of the merge or acceptance of the modified T130.
+>
+> 2\. Self-merge and administrator bypass — NO
+
+## Corrective work after the merge
+
+- T130 is restored. The acceptance harness is identical, byte for byte, to its version at
+  `4f2cb320f3f6df986ec5fe4959a89347c3b4b867`. No other acceptance condition is changed.
+- This register is corrected. No product code, migration, permission or route is changed.
+- The independent approving account is not named here yet. T130 fails until the architecture owner has confirmed it and this
+  register names it.
 
 ## Boundaries and non-claims
 
@@ -312,9 +347,12 @@ The architecture owner's instructions of 30 December 2026:
 - No change to the A1–A9.8 owners or their applied migrations.
 - **R-A95-1 and A10-RISK-01 stay OPEN. Self-merge is prohibited.**
 
-## Open before submission
+## Open before the final pass
 
-1. Two official CI runs at one pushed HEAD, both 130/130, with E1–E8 PASS and the pull request open (T130).
-2. The architecture owner's decision on the second change to T130 and on who merges. The independent approving account they
-   require is not named, and T130 does not check it.
-3. The written FINAL ENGINEERING PASS. PR #123 stays open until then.
+1. The administrator bypass is removed, and the complete protection settings with their change history are shown to the
+   architecture owner.
+2. The independent approving account is confirmed by the architecture owner and named in this register.
+3. The corrective verification plan is agreed. Some checks describe the unmerged A9.9 branch and cannot be repeated after the
+   merge; the plan accounts for each of them.
+4. An independent account approves and merges the corrective pull request.
+5. The architecture owner's written FINAL ENGINEERING PASS. **A9.9 does not have it.** A9.10 has not been approved.
