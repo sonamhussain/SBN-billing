@@ -24,7 +24,7 @@ The equivalence of this method with the unmemoized chain was verified for A8.10 
 - **Runner:** Linux, Node 24.19.0, and Postgres 18.6 in Docker under the same container name, `sbn-billing-db-1`. The database is restored from the encrypted snapshot `ci-db.dump.enc`.
 - **Two independent acceptance runs + a comparison** (A9.1 packet v3 §13). Each workflow run has three jobs:
   - `regression (run 1)` and `regression (run 2)`: the same suite at the same HEAD, each on its own fresh runner, its own database restored from the snapshot, and its own **empty** memo folder. Neither job can see the other's memo. Each fails on its own if its suite fails.
-  - `compare`: runs after both (even when one failed), downloads both evidence artifacts and runs `ci-compare.mjs`. It fails unless every assertion holds:
+  - `compare`: runs after both (even when one failed), downloads both evidence artifacts and runs `ci-compare.mjs`. It fails unless every assertion holds and both runs are complete:
 
     | | Assertion |
     |---|---|
@@ -37,7 +37,7 @@ The equivalence of this method with the unmemoized chain was verified for A8.10 
     | E7 | every saved real output still matches its recorded SHA-256 |
     | E8 | per-test verdicts are identical between the runs: the top level and every nested suite that ran for real |
 
-    A suite that fails in both runs the same way still passes E8 (E8 compares, it does not judge); the regression jobs judge. A flake in one run shows in E8 as the differences it caused.
+    A suite that fails in both runs the same way still passes E8 (E8 compares, it does not judge); the regression jobs judge, and the report's last line, `ACCEPTANCE`, says whether both finished runs are complete: every check of the suite PASS in each. Verified evidence of an incomplete run is therefore never an acceptance. A flake in one run shows in E8 as the differences it caused.
 - **Results:**
   - a summary table on the run page for each run (result, FAIL lines, memo counts, nested checkpoints) and the comparison report;
   - one evidence artifact per run, `regression-<run id>-<attempt>-run<N>`, kept for 90 days:
