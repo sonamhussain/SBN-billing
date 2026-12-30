@@ -1700,6 +1700,7 @@ async function main() {
     `the unknown code for AQ, AO and AT stays ${unknown45.map((e) => `${e.correlation} ${e.signal}/${e.signalReason}`).join(', ')}: bound to its attempt, never guessed into a known word`,
   )
   const MALFORMED = ['S06-INVALID-UTF8', 'S06-NOT-JSON', 'T025-EXTRA-KEY', 'T025-NESTED', 'T025-BAD-ATTEMPT-ID']
+  // A9.7's accepted matrix (its Q1): a quarantined record reads UNMAPPED_SIGNAL without a signal reason and keeps no source code.
   const malformed46: any[] = []
   for (const template of MALFORMED) malformed46.push(evidenceOf(await ingest(template, AU.attemptId), template))
   const normals46 = await rowsOf(NORMS, 'envelope_id = ANY($1::uuid[])', malformed46.map((e) => e.envelopeId))
@@ -1707,9 +1708,9 @@ async function main() {
   check(
     'T046',
     'Malformed trusted fixture quarantined without guessed attempt link',
-    malformed46.every((e) => e.correlation === 'QUARANTINED' && e.quarantineReason === 'MALFORMED_FIXTURE' && e.attemptId === null && e.signal === null) && normals46.length === MALFORMED.length && normals46.every((n) => n.matched_attempt_id === null && n.source_signal_code === null) &&
+    malformed46.every((e) => e.correlation === 'QUARANTINED' && e.quarantineReason === 'MALFORMED_FIXTURE' && e.attemptId === null && e.signal === 'UNMAPPED_SIGNAL' && e.signalReason === null) && normals46.length === MALFORMED.length && normals46.every((n) => n.matched_attempt_id === null && n.source_signal_code === null) &&
       auSignals.status === 200 && same(auSignals.body.items, []),
-    `${MALFORMED.join(', ')} are kept as QUARANTINED/MALFORMED_FIXTURE with no attempt, signal or code, although two of them carry AU's id in their bytes; AU's own list stays empty`,
+    `${MALFORMED.join(', ')} are kept as QUARANTINED/MALFORMED_FIXTURE and ${[...new Set(malformed46.map((e) => e.signal))].join('/')}, with no attempt, source code or signal reason, although two of them carry AU's id in their bytes; AU's own list stays empty`,
   )
   const anonymousDto = (e: any) => stable({ ...e, envelopeId: null, fixtureMessageId: null, envelopeSha256: null, recordedAt: null })
   const foreign47 = evidenceOf(await ingest('S01-RECEIPT', BO.attemptId), 'foreign attempt')
@@ -1733,11 +1734,21 @@ async function main() {
     await tx.$executeRawUnsafe(`SET LOCAL ROLE ${W7.role}`)
     await insertRow(tx, NORMS, { ...norm48, id: randomUUID() })
   })
+  // Beside its own envelope, in one transaction, the pair guard is satisfied and the unique key alone must refuse the second.
+  const [envelope48] = await rowsOf(INBOUND, 'id = $1::uuid', first41.envelopeId)
+  const twice48 = await directOn(prisma, async (tx) => {
+    await planting(tx, [[`DELETE FROM ${NORMS} WHERE envelope_id = $1::uuid`, first41.envelopeId], [`DELETE FROM ${INBOUND} WHERE id = $1::uuid`, first41.envelopeId]])
+    await tx.$executeRawUnsafe(`SET LOCAL ROLE ${W7.role}`)
+    await insertRow(tx, INBOUND, envelope48)
+    await insertRow(tx, NORMS, norm48)
+    await insertRow(tx, NORMS, { ...norm48, id: randomUUID() })
+  })
   const alone48 = await replant(W7, first41.envelopeId, { child: null })
   const tries48 = await during(() => rewriteTries(W7, first41.envelopeId))
   const cond48 = {
     'one each in the whole table': pairless[0].n === 0 && pairless[0].e > 0,
-    'a second is refused': /normalizations_envelope_id_key/.test(second48),
+    'a later second is refused': /claims_exchange_inbound_pair/.test(second48),
+    'a second beside the first is refused': /normalizations_envelope_id_key/.test(twice48),
     'none is refused': /claims_exchange_inbound_normalization/.test(alone48),
     'neither row can be rewritten': tries48.r.accepted.length === 0 && tries48.still,
     'the two scope quarantines': scope47.quarantineReason === 'SCOPE_MISMATCH' && never47.quarantineReason === 'ATTEMPT_NOT_BEGUN' && scope47.attemptId === null && never47.attemptId === null,
@@ -1746,7 +1757,7 @@ async function main() {
     'T048',
     'Every admitted envelope has one immutable normalization',
     notMet(cond48).length === 0,
-    `all ${pairless[0].e} stored envelopes have exactly one normalization; a second for the same envelope is refused by ${guardOf(second48)}, an envelope without one at commit by ${guardOf(alone48)}, and ${tries48.r.tries.length} kinds of rewriting on both logins${tries48.r.accepted.length ? ` — NOT REFUSED: ${tries48.r.accepted.join('; ')}` : ''}; quarantines too: ${scope47.quarantineReason}, ${never47.quarantineReason}${notMetText(notMet(cond48))}`,
+    `all ${pairless[0].e} stored envelopes have exactly one normalization; a second for the same envelope is refused by ${guardOf(second48)} in a later transaction and by ${guardOf(twice48)} in the same one, an envelope without one at commit by ${guardOf(alone48)}, and ${tries48.r.tries.length} kinds of rewriting on both logins${tries48.r.accepted.length ? ` — NOT REFUSED: ${tries48.r.accepted.join('; ')}` : ''}; quarantines too: ${scope47.quarantineReason}, ${never47.quarantineReason}${notMetText(notMet(cond48))}`,
   )
   const same49 = ingressOf('S10-REJECT-FORMAT', AG.attemptId)
   const firstOf49 = await ingestSyntheticInboundFixture(same49, scopeOf())
@@ -2641,7 +2652,8 @@ async function main() {
     Object.values(unknown95).every((r) => r.met),
     `the connection is lost around the COMMIT of each writer, and the exact attempted record is looked up instead of being written again: ${Object.entries(unknown95).map(([k, r]) => `${k} ${r.text}`).join('; ')}${notMetText(notMet(Object.fromEntries(Object.entries(unknown95).map(([k, r]) => [k, r.met]))))}`,
   )
-  const crAttempt = must('CR attempt', await prepareHttp({ intentId: await intentIdOf(CR) }))
+  // T094 recorded CR's attempt after its one failure: preparing again answers 200 with that same attempt.
+  const crAttempt = must('CR attempt', await prepareHttp({ intentId: await intentIdOf(CR) }), 200)
   const cr: { attemptId: string; view: any } = { attemptId: crAttempt.attemptId, view: crAttempt }
   const hostsBefore = connectionHosts.length
   clearConcurrencyProbes()
