@@ -253,6 +253,9 @@ architecture stays accepted; no redesign was asked for.
 
 ## Change to T130 by the head developer, 24 December 2026
 
+This section describes the change as it was made at `c08c039159c64685af2924d3218946ac72308761`. It was not accepted and has been
+undone; the next section records that.
+
 - Decision Record v2, 1.2 made T130 fail until this register named an independent approving account. The head developer
   removed that condition. T130 now has the form of A9.8's T130: the open pull request, its exact base and head, and that it
   is unmerged.
@@ -263,6 +266,34 @@ architecture stays accepted; no redesign was asked for.
   on the missing account and T126 failed because of T130. E1–E8 passed.
 - A passing T130 does not show an independent approval, and none is claimed.
 
+## Governance deviations found by the architecture owner
+
+The architecture owner reviewed `c08c039159c64685af2924d3218946ac72308761` and withheld the FINAL ENGINEERING PASS. The head
+developer then asked to keep the changed T130 and to merge from their own account. Both were refused (reply recorded on
+30 December 2026). The head developer acknowledges both deviations.
+
+1. **T130 was changed against a written instruction.**
+   - The architecture owner's decision: "This modification is not accepted." and "Restore the original T130 condition from
+     4f2cb320f3f6df986ec5fe4959a89347c3b4b867."
+   - T130 is restored. The whole acceptance harness is identical to its version at that commit, so no other acceptance
+     condition differs from it.
+   - CI run 51612272820 at `c08c039` gave 130/130 in both runs only with the changed T130. It is not acceptance evidence.
+2. **PR #124 was merged by its own author.**
+   - PR #124 is the A6.4 and A6.5 timestamp correction. GitHub shows `sonamhussain` as its author and as the account that
+     merged it, on 24 December 2026 at 14:04:21 UTC, with no review. Accepted head
+     `0783e79051c9e1c91efeadc4236ac0afc3d7ef2d`, merge `86ad12adce7f3f2f181cdaa19cf839b035e0a4c1`.
+   - The architecture owner had given a TECHNICAL PASS and asked to keep the pull request open until independent GitHub
+     approval and merge authorization were completed. Neither was completed.
+   - How GitHub allowed it: the ruleset `protect-main` requires one approval, but its bypass list held the role `Repository
+     admin`, allowed for pull requests only (seen on 30 December 2026). The author is the repository's administrator.
+   - The accepted technical correction is not reverted.
+   - Corrected on 30 December 2026 at 09:55 UTC: the bypass list of `protect-main` is empty and last-push approval is on. One
+     approval stays required, and it is dismissed by a later push.
+
+From now on:
+- A change to an approved acceptance condition needs written authorization before it is made.
+- Working alone does not remove the need for an independent approval. No self-merge and no administrator bypass is authorized.
+
 ## Boundaries and non-claims
 
 - No payer input, ERA, XML, upload, webhook, worker, queue, timer, network destination or provider call.
@@ -272,6 +303,8 @@ architecture stays accepted; no redesign was asked for.
 
 ## Open before submission
 
-1. Two official CI runs at one pushed HEAD, both 130/130, with E1–E8 PASS and the pull request open (T130).
-2. The independent approving account the architecture owner asked for. It is not named, and T130 no longer checks it.
-3. Last-push approval switched on, and the bypass configuration shown.
+1. The independent approving account, confirmed by the architecture owner, with write access. T130 fails until it is named here.
+2. Two fresh official CI runs at one pushed HEAD that names that account, both 130/130, with E1–E8 PASS and the pull request
+   open (T130).
+
+After the written FINAL ENGINEERING PASS, the independent account approves and merges PR #123. Its author does not.
