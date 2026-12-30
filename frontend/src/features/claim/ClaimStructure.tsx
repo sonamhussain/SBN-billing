@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
 import { usePermission } from '../../shared/auth/usePermission.ts'
-import { structureConflict as hasStructureConflict } from './claim-state.ts'
+import { refreshRequiredConflict, structureConflict as hasStructureConflict } from './claim-state.ts'
 import { useOrganization } from '../../shared/organization/useOrganization.ts'
 import { useEncounterActivities } from '../encounter-activity/encounter-activity.queries.ts'
 import type { EncounterActivity } from '../encounter-activity/encounter-activity.types.ts'
@@ -129,6 +129,7 @@ export function ClaimStructure({
   onBusyChange,
   onStructureChanged,
   onDataConflictChange,
+  onStaleConflict,
 }: {
   encounterId: string
   claimId: string
@@ -138,6 +139,7 @@ export function ClaimStructure({
   onBusyChange: (busy: boolean) => void
   onStructureChanged: () => void
   onDataConflictChange: (blocked: boolean) => void
+  onStaleConflict: () => Promise<void>
 }) {
   const { organizationId } = useOrganization()
   const { can } = usePermission()
@@ -217,6 +219,7 @@ export function ClaimStructure({
       await action()
     } catch (error) {
       setFailure(describeApiFailure(error, 'Claim structure'))
+      if (refreshRequiredConflict(error)) await onStaleConflict()
       try {
         await reloadStructure()
         onStructureChanged()

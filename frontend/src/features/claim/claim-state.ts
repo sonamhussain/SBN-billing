@@ -7,8 +7,9 @@ export function pricingRunData(
   selectedRunId: string,
   createdRun: PricingRun | null,
   isInaccessible: (error: unknown) => boolean,
+  runsInaccessible: boolean,
 ) {
-  if (!readable || (selectedError !== undefined && isInaccessible(selectedError))) return undefined
+  if (!readable || runsInaccessible || (selectedError !== undefined && isInaccessible(selectedError))) return undefined
   return selectedData ?? (createdRun?.id === selectedRunId ? createdRun : undefined)
 }
 
@@ -22,6 +23,7 @@ export function claimCreationAllowed({
   contextIntegrityValid,
   handoffFetching,
   writesBlocked,
+  blocked,
 }: {
   selectedAssessmentReady: boolean
   openedClaimId: string
@@ -32,6 +34,7 @@ export function claimCreationAllowed({
   contextIntegrityValid: boolean
   handoffFetching: boolean
   writesBlocked: boolean
+  blocked: boolean
 }) {
   return selectedAssessmentReady &&
     openedClaimId === '' &&
@@ -41,7 +44,8 @@ export function claimCreationAllowed({
     createPermitted &&
     contextIntegrityValid &&
     !handoffFetching &&
-    !writesBlocked
+    !writesBlocked &&
+    !blocked
 }
 
 export function receiptConflict({
@@ -86,4 +90,10 @@ export function pricingBusyForClaim(
   activeClaimId: string,
 ) {
   return busyState.claimId === activeClaimId && busyState.busy
+}
+
+export function refreshRequiredConflict(error: unknown) {
+  if (!(error instanceof Error) || !('status' in error) || error.status !== 409 || !('code' in error)) return false
+  return ['READINESS_SUPERSEDED_BY_NEWER_VALIDATION', 'VALIDATION_RUN_RECENCY_AMBIGUOUS', 'CLAIM_BINDING_INTEGRITY_CONFLICT']
+    .includes(String(error.code))
 }

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
 import { usePermission } from '../../shared/auth/usePermission.ts'
@@ -21,10 +21,9 @@ import {
 } from './claim.queries.ts'
 import type { ClaimRead, RunCodingReceipts } from './claim.types.ts'
 import { PricingHistory } from './PricingHistory.tsx'
-import { useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import {
   claimCreationAllowed,
-  pricingBusyForClaim,
   readOnlyPricingHistoryAllowed,
   receiptConflict as hasReceiptConflict,
 } from './claim-state.ts'
@@ -161,9 +160,11 @@ function claimBindingIsCurrent(claim: ClaimRead, handoff: PreClaimA6Handoff, enc
 export function ClaimSection({
   encounterId,
   selectedAssessment,
+  blocked,
 }: {
   encounterId: string
   selectedAssessment: ReadinessAssessment | null
+  blocked: boolean
 }) {
   const { organizationId } = useOrganization()
   const { can } = usePermission()
@@ -178,17 +179,18 @@ export function ClaimSection({
   const [showReceiptDetails, setShowReceiptDetails] = useState(false)
   const [pricingReset, setPricingReset] = useState(0)
   const [structureBusy, setStructureBusy] = useState(false)
-  const [pricingBusyState, setPricingBusyState] = useState({ claimId: '', busy: false })
   const [structureConflict, setStructureConflict] = useState(false)
+  const [staleConflict, setStaleConflict] = useState(false)
+  const [receiptBroken, setReceiptBroken] = useState(false)
   const historyClaim = claimHistory?.find((claim) => claim.id === openedClaimId)
   const targetAssessmentId = historyClaim?.preClaimReadinessAssessmentId ?? selectedAssessment?.id ?? ''
   const handoffQuery = useA6Handoff(targetAssessmentId, canReadHandoff)
   const claimDetail = useClaimDetail(organizationId, openedClaimId, canReadClaims && openedClaimId !== '')
   const create = useCreateClaim(organizationId, encounterId)
-  const pricingBusy = pricingBusyForClaim(pricingBusyState, openedClaimId)
-  const onPricingBusyChange = useCallback((busy: boolean) => {
-    setPricingBusyState({ claimId: openedClaimId, busy })
-  }, [openedClaimId])
+  const pricingBusy = useIsMutating({
+    mutationKey: claimKeys.pricingCreate(organizationId, openedClaimId),
+    status: 'pending',
+  }) > 0
   const onDataConflictChange = useCallback((blocked: boolean) => setStructureConflict(blocked), [])
   const handoff = handoffQuery.data
   const isSelectedAssessmentReady = selectedAssessment?.state === 'READY_FOR_REVIEW'
@@ -209,13 +211,17 @@ export function ClaimSection({
   const receiptForbidden = receipts.error instanceof ApiClientError && receipts.error.status === 403
   const receiptData = receiptDenied ? undefined : receipts.data
   const receiptIntegrity = handoffV2 && receiptData ? hasReceiptIntegrity(handoffV2, receiptData) : null
-  const receiptConflict = Boolean(handoffV2 && hasReceiptConflict({
+  const receiptConflict = Boolean(handoffV2 && (hasReceiptConflict({
     receiptIntegrity,
     showDetails: showReceiptDetails,
     isFetching: receipts.isFetching,
     isError: receipts.isError,
     forbidden: receiptForbidden,
-  }))
+  }) || receiptBroken))
+  useEffect(() => {
+    if (receipts.isSuccess) setReceiptBroken(false)
+    else if (receipts.error instanceof ApiClientError && receipts.error.status === 409) setReceiptBroken(true)
+  }, [receipts.error, receipts.isSuccess])
   const bindingValid = Boolean(
     canReadClaims &&
     handoffValid &&
@@ -232,7 +238,7 @@ export function ClaimSection({
     ? (claimHistory ?? []).filter((claim) => claim.preClaimReadinessAssessmentId === historyClaim.preClaimReadinessAssessmentId)
     : []
   const contextIntegrityValid = handoffValid && bindingValid && !receiptConflict
-  const writesBlocked = !bindingValid || receiptConflict || structureConflict || create.isPending || create.isError || structureBusy || pricingBusy ||
+  const writesBlocked = blocked || !bindingValid || receiptConflict || structureConflict || staleConflict || create.isPending || create.isError || structureBusy || pricingBusy ||
     claimDetail.isFetching || claimDetail.isError || handoffQuery.isFetching || handoffQuery.isError ||
     openedAssessmentMatches.length > 1 || (Boolean(openedClaimId) && (!claimHistory || claims.isError || claims.isFetching || !canReadClaims))
   const matchingClaims = selectedAssessment
@@ -249,7 +255,19 @@ export function ClaimSection({
     contextIntegrityValid,
     handoffFetching: handoffQuery.isFetching,
     writesBlocked,
+    blocked,
   })
+  const handleStaleConflict = useCallback(async () => {
+    setStaleConflict(true)
+    const result = await handoffQuery.refetch()
+    const freshValid = Boolean(result.data && isValidHandoff(
+      result.data,
+      targetAssessmentId,
+      historyClaim?.source.validationRunId ?? selectedAssessment?.validationRunId,
+      encounterId,
+    ))
+    setStaleConflict(!freshValid)
+  }, [encounterId, handoffQuery.refetch, historyClaim?.source.validationRunId, selectedAssessment?.validationRunId, targetAssessmentId])
 
   const structureChanged = () => {
     setShowReceiptDetails(false)
@@ -444,7 +462,7 @@ export function ClaimSection({
               claimId={openedClaimId}
               structureWritable={false}
               writesBlocked
-              onBusyChange={onPricingBusyChange}
+              onStaleConflict={handleStaleConflict}
             />
           )}
           {claimDetail.data && !claimDetail.isError && handoff && bindingValid && (
@@ -465,6 +483,7 @@ export function ClaimSection({
                 onBusyChange={setStructureBusy}
                 onStructureChanged={structureChanged}
                 onDataConflictChange={onDataConflictChange}
+                onStaleConflict={handleStaleConflict}
               />
               <PricingHistory
                 key={`${organizationId}:${openedClaimId}:${pricingReset}`}
@@ -472,7 +491,7 @@ export function ClaimSection({
                 claimId={openedClaimId}
                 structureWritable={!writesBlocked}
                 writesBlocked={writesBlocked}
-                onBusyChange={onPricingBusyChange}
+                onStaleConflict={handleStaleConflict}
               />
             </>
           )}

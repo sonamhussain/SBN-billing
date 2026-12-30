@@ -26,6 +26,7 @@ export const claimKeys = {
   pricingRuns: (organizationId: string, claimId: string) => ['claim-pricing-runs', organizationId, claimId] as const,
   pricingRun: (organizationId: string, claimId: string, pricingRunId: string) => ['claim-pricing-run', organizationId, claimId, pricingRunId] as const,
   codingReceipts: (organizationId: string, runId: string) => ['coding-receipts', organizationId, runId] as const,
+  pricingCreate: (organizationId: string, claimId: string) => ['claim-pricing-create', organizationId, claimId] as const,
 }
 
 export function useEncounterClaims(organizationId: string, encounterId: string, enabled: boolean) {
@@ -141,6 +142,7 @@ export function useClaimStructureMutations(organizationId: string, claimId: stri
 export function useCreatePricingRun(organizationId: string, claimId: string) {
   const client = useQueryClient()
   return useMutation({
+    mutationKey: claimKeys.pricingCreate(organizationId, claimId),
     mutationFn: () => createPricingRun(claimId),
     retry: 0,
     onSuccess: async () => {

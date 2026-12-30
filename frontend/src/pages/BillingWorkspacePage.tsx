@@ -71,6 +71,7 @@ function BillingWorkspace({ encounter }: { encounter: Encounter }) {
         key={`${organizationId}:${encounter.id}:${validationGeneration}:${selectedAssessment?.id ?? ''}`}
         encounterId={encounter.id}
         selectedAssessment={selectedAssessment}
+        blocked={blocked}
       />
     </>
   )

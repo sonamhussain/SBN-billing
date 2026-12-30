@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { PricingRun } from './claim.types.ts'
-import { useQueryClient } from '@tanstack/react-query'
+import { useIsMutating, useQueryClient } from '@tanstack/react-query'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { usePermission } from '../../shared/auth/usePermission.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
@@ -10,7 +10,7 @@ import { Button } from '../../shared/ui/Button.tsx'
 import { EmptyState } from '../../shared/ui/EmptyState.tsx'
 import { Skeleton } from '../../shared/ui/Skeleton.tsx'
 import { claimKeys, useCreatePricingRun, usePricingRun, usePricingRuns } from './claim.queries.ts'
-import { pricingRunData } from './claim-state.ts'
+import { pricingRunData, refreshRequiredConflict } from './claim-state.ts'
 
 const secondaryButton = 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
 
@@ -23,13 +23,13 @@ export function PricingHistory({
   claimId,
   structureWritable,
   writesBlocked,
-  onBusyChange,
+  onStaleConflict,
 }: {
   organizationId: string
   claimId: string
   structureWritable: boolean
   writesBlocked: boolean
-  onBusyChange: (busy: boolean) => void
+  onStaleConflict: () => Promise<void>
 }) {
   const client = useQueryClient()
   const { can } = usePermission()
@@ -39,11 +39,17 @@ export function PricingHistory({
   const [createdRun, setCreatedRun] = useState<PricingRun | null>(null)
   const selected = usePricingRun(organizationId, claimId, selectedRunId, readable)
   const create = useCreatePricingRun(organizationId, claimId)
+  const pendingMutations = useIsMutating({
+    mutationKey: claimKeys.pricingCreate(organizationId, claimId),
+    status: 'pending',
+  })
+  const pricingPending = create.isPending || pendingMutations > 0
   const canCreate = can('claimPricing.create')
   const requestErrorCode =
     create.error && typeof create.error === 'object' && 'code' in create.error ? String(create.error.code) : ''
   const isContextUnresolved = requestErrorCode === 'PRICING_COMMERCIAL_CONTEXT_UNRESOLVED'
   const visibleRuns = readable && !isInaccessible(runs.error) ? runs.data : undefined
+  const runsInaccessible = isInaccessible(runs.error)
   const selectedRunData = pricingRunData(
     readable,
     selected.error,
@@ -51,9 +57,8 @@ export function PricingHistory({
     selectedRunId,
     createdRun,
     isInaccessible,
+    runsInaccessible,
   )
-
-  useEffect(() => () => onBusyChange(false), [onBusyChange])
 
   return (
     <section className="space-y-3 border-t border-slate-200 pt-4" aria-labelledby="pricing-history-title">
@@ -65,24 +70,23 @@ export function PricingHistory({
         {canCreate && (
           <Button
             type="button"
-            disabled={!structureWritable || writesBlocked || create.isPending || create.isError || runs.isFetching ||
+            disabled={!structureWritable || writesBlocked || pricingPending || create.isError || runs.isFetching ||
               (readable && (runs.isError || selected.isError || selected.isFetching))}
             onClick={() => {
-              onBusyChange(true)
               create.mutate(undefined, {
                 onSuccess: (result) => {
                   setSelectedRunId(result.id)
                   setCreatedRun(result)
                 },
-                onError: () => {
+                onError: (error) => {
                   void client.invalidateQueries({ queryKey: claimKeys.pricingRuns(organizationId, claimId) })
                   void client.invalidateQueries({ queryKey: claimKeys.detail(organizationId, claimId) })
+                  if (refreshRequiredConflict(error)) void onStaleConflict()
                 },
-                onSettled: () => onBusyChange(false),
               })
             }}
           >
-            {create.isPending ? 'Running pricing…' : 'Run pricing'}
+            {pricingPending ? 'Running pricing…' : 'Run pricing'}
           </Button>
         )}
       </div>
