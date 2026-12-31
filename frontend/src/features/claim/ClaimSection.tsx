@@ -247,10 +247,10 @@ export function ClaimSection({
     isError: receipts.isError,
     forbidden: receiptForbidden,
   }) || receiptBroken))
-  useEffect(() => {
-    if (receipts.isSuccess) setReceiptBroken(false)
-    else if (receipts.error instanceof ApiClientError && receipts.error.status === 409) setReceiptBroken(true)
-  }, [receipts.error, receipts.isSuccess])
+  // A 409 on the receipts stays in force, also with the details hidden, until the receipts are read successfully.
+  const receiptRefused = receipts.error instanceof ApiClientError && receipts.error.status === 409
+  if (receipts.isSuccess && receiptBroken) setReceiptBroken(false)
+  else if (!receipts.isSuccess && receiptRefused && !receiptBroken) setReceiptBroken(true)
   const bindingValid = Boolean(
     canReadClaims &&
     handoffValid &&
