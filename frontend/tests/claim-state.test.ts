@@ -3,6 +3,7 @@ import test from 'node:test'
 import {
   claimCreationAllowed,
   pricingBusyForClaim,
+  pricingOutcomeUnknown,
   pricingRunData,
   readOnlyPricingHistoryAllowed,
   receiptConflict,
@@ -66,4 +67,12 @@ test('failed line loading blocks pricing and further edits', () => {
 
 test('stale busy state from another claim does not disable the reopened claim', () => {
   assert.equal(pricingBusyForClaim({ claimId: 'old-claim', busy: true }, 'reopened-claim'), false)
+})
+
+test('only a 4xx answer proves that a pricing run was not saved', () => {
+  const answered = (status: number) => Object.assign(new Error('refused'), { status, code: 'ANY' })
+  assert.equal(pricingOutcomeUnknown(new TypeError('Failed to fetch')), true)
+  assert.equal(pricingOutcomeUnknown(answered(502)), true)
+  assert.equal(pricingOutcomeUnknown(answered(409)), false)
+  assert.equal(pricingOutcomeUnknown(answered(403)), false)
 })

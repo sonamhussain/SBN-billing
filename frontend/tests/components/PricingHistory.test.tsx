@@ -106,3 +106,35 @@ test('reopening during a pending pricing mutation keeps the claim locked', async
   expect((reopened as HTMLButtonElement).disabled).toBe(true)
   resolvePost(response(run, 201))
 })
+
+test('choosing a run scrolls to its details, and choosing it again scrolls again', async () => {
+  const scrolledTo: string[] = []
+  Element.prototype.scrollIntoView = function (this: Element) { scrolledTo.push(this.textContent ?? '') }
+  try {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/claim-pricing-runs/run-1')) return response(run)
+      if (url.includes('/pricing-runs') && init?.method === 'POST') return response(run, 201)
+      if (url.includes('/pricing-runs')) return response({ items: [summary] })
+      throw new Error(`unexpected request ${url}`)
+    }))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+    const user = userEvent.setup()
+    render(
+      <PricingHistory organizationId="org-1" claimId="claim-1" structureWritable writesBlocked={false} onStaleConflict={async () => undefined} />,
+      { wrapper: wrapper(client) },
+    )
+    const inspect = await screen.findByRole('button', { name: 'Inspect run' })
+    expect(scrolledTo).toEqual([])
+    await user.click(inspect)
+    await waitFor(() => expect(scrolledTo.at(-1)).toContain('Total 10 AED'))
+    const afterInspect = scrolledTo.length
+    await user.click(screen.getByRole('button', { name: 'Selected run' }))
+    expect(scrolledTo).toHaveLength(afterInspect + 1)
+    await user.click(screen.getByRole('button', { name: 'Run pricing' }))
+    await waitFor(() => expect(scrolledTo.length).toBeGreaterThan(afterInspect + 1))
+    expect(scrolledTo.at(-1)).toContain('Total 10 AED')
+  } finally {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  }
+})
