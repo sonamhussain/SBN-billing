@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useMutationState, useQuery, useQueryClient, type MutationKey } from '@tanstack/react-query'
+import { sourceNotInHandoff } from './claim-state.ts'
 import {
   addClaimDiagnosis,
   addClaimLine,
@@ -27,6 +28,7 @@ export const claimKeys = {
   pricingRun: (organizationId: string, claimId: string, pricingRunId: string) => ['claim-pricing-run', organizationId, claimId, pricingRunId] as const,
   codingReceipts: (organizationId: string, runId: string) => ['coding-receipts', organizationId, runId] as const,
   pricingCreate: (organizationId: string, claimId: string) => ['claim-pricing-create', organizationId, claimId] as const,
+  sourceAdd: (organizationId: string, claimId: string) => ['claim-source-add', organizationId, claimId] as const,
 }
 
 export function useEncounterClaims(organizationId: string, encounterId: string, enabled: boolean) {
@@ -113,12 +115,14 @@ export function useClaimStructureMutations(organizationId: string, claimId: stri
     ])
   }
   const options = { retry: 0, scope: { id: claimId }, onSuccess: refresh }
+  // Kept until released: see useClaimSourceConflict.
+  const sourceOptions = { ...options, mutationKey: claimKeys.sourceAdd(organizationId, claimId), gcTime: Infinity }
   return {
-    addLine: useMutation({ ...options, mutationFn: (sourceId: string) => addClaimLine(claimId, sourceId) }),
+    addLine: useMutation({ ...sourceOptions, mutationFn: ({ sourceId }: { sourceId: string }) => addClaimLine(claimId, sourceId) }),
     reorderLines: useMutation({ ...options, mutationFn: (ids: string[]) => reorderClaimLines(claimId, ids) }),
     removeLine: useMutation({ ...options, mutationFn: removeClaimLine }),
     addDiagnosis: useMutation({
-      ...options,
+      ...sourceOptions,
       mutationFn: ({ sourceId, roleCode }: { sourceId: string; roleCode: string }) => addClaimDiagnosis(claimId, sourceId, roleCode),
     }),
     reorderDiagnoses: useMutation({ ...options, mutationFn: (ids: string[]) => reorderClaimDiagnoses(claimId, ids) }),
@@ -145,8 +149,47 @@ export function useCreatePricingRun(organizationId: string, claimId: string) {
     mutationKey: claimKeys.pricingCreate(organizationId, claimId),
     mutationFn: () => createPricingRun(claimId),
     retry: 0,
+    // Kept until released: see usePricingAttempt.
+    gcTime: Infinity,
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: claimKeys.pricingRuns(organizationId, claimId) })
     },
+    // Here and not in mutate(), so that it also runs when the claim was closed before the answer came.
+    onError: () => {
+      void client.invalidateQueries({ queryKey: claimKeys.pricingRuns(organizationId, claimId) })
+      void client.invalidateQueries({ queryKey: claimKeys.detail(organizationId, claimId) })
+    },
   })
+}
+
+// The requests of one claim that have failed and were not released yet. They live in the mutation cache, not in a
+// component, so closing the claim or choosing another assessment does not forget them. Signing out clears the cache.
+function useFailedRequests(mutationKey: MutationKey) {
+  const client = useQueryClient()
+  const requests = useMutationState({
+    filters: { mutationKey, exact: true },
+    select: ({ state }) => ({ status: state.status, error: state.error as unknown, variables: state.variables }),
+  })
+  return {
+    pending: requests.some((request) => request.status === 'pending'),
+    failed: requests.filter((request) => request.status === 'error'),
+    release: () => {
+      const cache = client.getMutationCache()
+      for (const mutation of cache.findAll({ mutationKey, exact: true, status: 'error' })) cache.remove(mutation)
+    },
+  }
+}
+
+// A failed pricing request holds every write of its claim until the biller has refreshed the claim and its runs.
+export function usePricingAttempt(organizationId: string, claimId: string) {
+  const { pending, failed, release } = useFailedRequests(claimKeys.pricingCreate(organizationId, claimId))
+  return { pending, failure: failed.at(-1)?.error ?? null, release }
+}
+
+// The sources the server refused with CLAIM_SOURCE_NOT_IN_HANDOFF. They hold every write of their claim until a refresh
+// shows that they are no longer offered.
+export function useClaimSourceConflict(organizationId: string, claimId: string) {
+  const { failed, release } = useFailedRequests(claimKeys.sourceAdd(organizationId, claimId))
+  const refused = failed.filter((request) => sourceNotInHandoff(request.error))
+  return { sourceIds: refused.map((request) => (request.variables as { sourceId: string }).sourceId), release }
 }
