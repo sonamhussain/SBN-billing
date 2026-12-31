@@ -287,14 +287,17 @@ developer then asked to keep the changed T130 and to merge from their own accoun
    - How GitHub allowed it: the ruleset `protect-main` requires one approval, but its bypass list held the role `Repository
      admin`, allowed for pull requests only (seen on 30 December 2026). The author is the repository's administrator.
    - The accepted technical correction is not reverted.
-   - Corrected on 30 December 2026 at 09:55 UTC: the bypass list of `protect-main` is empty and last-push approval is on. One
-     approval stays required, and it is dismissed by a later push.
+   - On 30 December 2026 at 09:55 UTC the bypass list of `protect-main` was emptied and last-push approval was turned on. This
+     did not last; the bypass was removed again at 18:36 UTC.
 
 The architecture owner's instructions of 30 December 2026:
 - A change to an approved acceptance condition needs written authorization before it is made.
 - Working alone does not remove the need for an independent approval. No self-merge and no administrator bypass is authorized.
 
 ## Second change to T130 by the head developer, 30 December 2026
+
+This section describes the change as it was made at `1cc3bcd9f9be2727383310c5309b7d8c4bdfaa23`. It is undone by the corrective work
+below.
 
 - After the restoration above, the head developer decided again to remove the independent approver condition from T130. The
   acceptance harness is identical to its version at `c08c039159c64685af2924d3218946ac72308761`. Only T130 differs from
@@ -304,6 +307,133 @@ The architecture owner's instructions of 30 December 2026:
 - The reason: the head developer is the only developer of this repository and wants to merge from their own account after the
   architecture owner's written pass.
 - A passing T130 does not show an independent approval, and none is claimed. This change gives no permission to merge.
+- The architecture owner did not accept this change either (30 December 2026). It is undone by the corrective work below.
+
+## Merge of PR #123, 30 December 2026
+
+- PR #123 was merged on 30 December 2026 at 11:28:07 UTC.
+- Merge commit `2a3eab7326335c8ee4f687132b11b2a474226317`, parents `86ad12adce7f3f2f181cdaa19cf839b035e0a4c1` and
+  `1cc3bcd9f9be2727383310c5309b7d8c4bdfaa23`. Its tree `d98fae09d6aed8afa30224033be72b5fff1d5970` is identical to the tree of the
+  tested HEAD.
+- CI run 52731110732 at `1cc3bcd` gave 130/130 in both runs and E1–E8 PASS, with the changed T130. With the approved T130 the
+  same code gives 128/130 as long as no independent approving account is named.
+
+The architecture owner's first decision after the merge (30 December 2026), points 1 and 2 of 5:
+
+> 1\. A9.9 FINAL ENGINEERING PASS — NO
+>
+> The functional implementation and technical evidence are satisfactory.
+>
+> The merged code may remain provisionally on main. Do not revert the implementation or rewrite repository history.
+>
+> This does not constitute retrospective approval of the merge or acceptance of the modified T130.
+>
+> 2\. Self-merge and administrator bypass — NO
+>
+> The proposed exception is declined.
+>
+> Please complete the following:
+>
+> - Remove the administrator bypass.
+> - Retain last-push approval and dismissal of stale approvals.
+> - Provide complete repository protection settings and available rule-change history.
+> - Coordinate independent review access and SBN-controlled repository administration.
+> - Correct the register to reflect the actual merge and both unauthorized T130 changes.
+> - Restore the approved T130 requirement through a separate corrective PR.
+>
+> Since PR #123 is already merged, submit a corrective verification plan covering the original implementation and corrective PR.
+> Account separately for historical branch-specific checks that cannot be reproduced after merging.
+>
+> Do not modify any additional acceptance condition without written authorization.
+
+The head developer then placed these corrections in the A9.10 pull request, #126. The architecture owner refused this in the
+second decision (30 December 2026, after the audit of PR #126), here without the points that concern A9.10 only:
+
+> 1\. Freeze PR #126 immediately. Preserve the existing commits and evidence. No further implementation, execution, history
+> rewriting or merging.
+>
+> 2\. Submit the A9.9 corrections through a separate corrective PR from current main. The restored T130 has been verified.
+>
+> 3\. Provide evidence of administrator bypass removal, complete branch protection settings, change history and the proposed
+> independent approving account for confirmation.
+>
+> 4\. Submit the corrective verification plan for A9.9, accounting individually for checks affected by the previous merge.
+>
+> 5\. The unauthorized expansion of T007 and T129 from six to eight files is rejected. The missing independent approval under
+> A9.9 T130 cannot be dismissed as a historical branch-only failure.
+>
+> No retrospective approval, self-merge or administrator bypass is authorized.
+
+The corrective verification plan was then submitted. The architecture owner's answer of 31 December 2026, in
+extracts:
+
+> Your acknowledgement is accepted.
+>
+> 1\. Independent approving account — CONDITIONAL. `sbnsentinelit-dotcom` is acceptable in principle. I will confirm the independent
+> person operating this account separately. The account must remain independently controlled. Please resend the missing screenshots
+> showing the empty bypass list, complete protection settings, change history and collaborator write access.
+>
+> 2\. Corrective branch — YES. You may reuse `feature/a9-9-remittance-evidence` through a fast-forward to the verified current main. No
+> force push, history rewriting or additional scope. Only the two specified files are authorized.
+>
+> 3\. Acceptance of 123/130 — NO ADVANCE APPROVAL. You may proceed with the proposed corrective verification methodology. The predicted
+> seven failures must remain visible and individually justified.
+>
+> T006, T125, T127 and T130 must PASS. Any additional or unexplained failure is a STOP. No acceptance condition may be weakened, removed
+> or reclassified without written approval.
+>
+> No merge is authorized until my separate written permission and independent GitHub approval.
+
+The head developer then sent the protection evidence. The architecture owner's second answer of 31 December 2026, in extracts:
+
+> The empty bypass list and existing branch protection configuration are accepted based on the available evidence.
+>
+> Two documentation items remain pending: 1. GitHub-generated ruleset change history. 2. Screenshot or GitHub-generated evidence
+> confirming collaborator write access for sbnsentinelit-dotcom.
+>
+> The independent account holder and merge responsibility will be managed internally by SBN.
+>
+> You may proceed with the previously authorized A9.9 corrective PR, strictly limited to the two approved files.
+>
+> Mandatory CI status checks are currently disabled. Record this as an outstanding repository governance item for separate review. Do
+> not modify the existing workflow or protection settings without written approval.
+>
+> No merge is authorized until written final approval.
+
+## Corrective work after the merge
+
+- This corrective pull request is separate from A9.10. It starts from `main` at `2a3eab7326335c8ee4f687132b11b2a474226317` and uses the
+  branch `feature/a9-9-remittance-evidence`, because the approved T006, T127 and T130 accept only that name. The branch was moved
+  forward; no history is rewritten.
+- It changes two files. T130 is restored: the acceptance harness is identical, byte for byte, to its version at
+  `4f2cb320f3f6df986ec5fe4959a89347c3b4b867`. This register is corrected. No other acceptance condition and no product code, migration,
+  permission or route is changed.
+- The administrator bypass was removed on 30 December 2026 at 18:36 UTC, and the bypass list of `protect-main` is empty. One approval,
+  last-push approval, dismissal of stale approvals, resolved conversations and merge commits only are active.
+- **Independent approving account:** `sbnsentinelit-dotcom`, the account in SBN's name, a collaborator with write access. The architecture
+  owner leaves the account holder and the merge responsibility to SBN. T130 compares account names only.
+- **Outstanding repository governance item, for separate review:** `protect-main` does not require any CI status check, so GitHub
+  itself does not stop a merge when CI has failed. The workflow and the protection settings are not changed by this work.
+
+### Checks affected by the merge of PR #123
+
+The module, its migration and its harness, except for T130, are the ones tested in CI run 52731110732 at
+`1cc3bcd9f9be2727383310c5309b7d8c4bdfaa23`. In both of its runs the checks below passed in their approved form. After the merge they are
+expected to FAIL on this branch. They stay visible and are not changed. This is an expectation from reading the code; the official
+runs decide.
+
+| Check | Why it cannot pass after the merge |
+|---|---|
+| T005 | The commit that added this register is already on `main`, so it is not the branch's first commit |
+| T007 | The A9.9 migration is already on `main`, so the branch adds none |
+| T008 | The A9.9 additions no longer appear as a difference from `main` |
+| T010 | The A9.9 module is no longer new |
+| T120 | The nested A9.8 T123 now fails too, because it expects the branch to add one migration. T120 does not know this failure |
+| T129 | The same nested failure, and it needs every check before it to pass |
+| T126 | It needs all other 129 checks to pass. It also expects A9.9's four contract literals as additions to `main`, and they are already there |
+
+T130 is not in this list. It describes the open corrective pull request and must pass. A passing T130 shows that an independent account is
+named; the approval and the merge themselves are shown from GitHub.
 
 ## Boundaries and non-claims
 
@@ -312,9 +442,13 @@ The architecture owner's instructions of 30 December 2026:
 - No change to the A1–A9.8 owners or their applied migrations.
 - **R-A95-1 and A10-RISK-01 stay OPEN. Self-merge is prohibited.**
 
-## Open before submission
+## Open before the final pass
 
-1. Two official CI runs at one pushed HEAD, both 130/130, with E1–E8 PASS and the pull request open (T130).
-2. The architecture owner's decision on the second change to T130 and on who merges. The independent approving account they
-   require is not named, and T130 does not check it.
-3. The written FINAL ENGINEERING PASS. PR #123 stays open until then.
+1. Two documents are still to be sent: the ruleset change history as GitHub shows it, and evidence of the write access of
+   `sbnsentinelit-dotcom`.
+2. Two official CI runs at one pushed HEAD of the corrective pull request, with E1–E8 PASS and SHA-256 verification.
+3. The architecture owner's decision on the result. 123/130 has no advance acceptance; each of the seven failures is verified individually.
+4. After the architecture owner's written final approval, the independent account approves the last push and merges.
+5. Repository governance, for separate review: CI status checks are not mandatory, and SBN-controlled administration is not arranged.
+   The repository is in the head developer's personal account.
+6. The architecture owner's written FINAL ENGINEERING PASS. **A9.9 does not have it.** A9.10 has not been approved.
