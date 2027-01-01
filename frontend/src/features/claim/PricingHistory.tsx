@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { PricingRun } from './claim.types.ts'
-import { useIsMutating, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { usePermission } from '../../shared/auth/usePermission.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
@@ -9,8 +9,8 @@ import { Alert } from '../../shared/ui/Alert.tsx'
 import { Button } from '../../shared/ui/Button.tsx'
 import { EmptyState } from '../../shared/ui/EmptyState.tsx'
 import { Skeleton } from '../../shared/ui/Skeleton.tsx'
-import { claimKeys, useCreatePricingRun, usePricingRun, usePricingRuns } from './claim.queries.ts'
-import { pricingRunData, refreshRequiredConflict } from './claim-state.ts'
+import { claimKeys, useCreatePricingRun, usePricingAttempt, usePricingRun, usePricingRuns } from './claim.queries.ts'
+import { pricingOutcomeUnknown, pricingRunData, refreshRequiredConflict } from './claim-state.ts'
 
 const secondaryButton = 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50'
 
@@ -40,15 +40,13 @@ export function PricingHistory({
   const [allowCreateAgain, setAllowCreateAgain] = useState(false)
   const selected = usePricingRun(organizationId, claimId, selectedRunId, readable)
   const create = useCreatePricingRun(organizationId, claimId)
-  const pendingMutations = useIsMutating({
-    mutationKey: claimKeys.pricingCreate(organizationId, claimId),
-    status: 'pending',
-  })
-  const pricingPending = create.isPending || pendingMutations > 0
+  const attempt = usePricingAttempt(organizationId, claimId)
+  const pricingPending = create.isPending || attempt.pending
+  const failure = attempt.failure
+  const outcomeUnknown = failure !== null && pricingOutcomeUnknown(failure)
+  const [historyRefreshed, setHistoryRefreshed] = useState(false)
   const canCreate = can('claimPricing.create')
-  const requestErrorCode =
-    create.error && typeof create.error === 'object' && 'code' in create.error ? String(create.error.code) : ''
-  const isContextUnresolved = requestErrorCode === 'PRICING_COMMERCIAL_CONTEXT_UNRESOLVED'
+  const isContextUnresolved = failure instanceof ApiClientError && failure.code === 'PRICING_COMMERCIAL_CONTEXT_UNRESOLVED'
   const visibleRuns = readable && !isInaccessible(runs.error) ? runs.data : undefined
   const runsInaccessible = isInaccessible(runs.error)
   const selectedRunData = pricingRunData(
@@ -60,6 +58,29 @@ export function PricingHistory({
     isInaccessible,
     runsInaccessible,
   )
+  // The details open below the list, often under the window's edge, so they are scrolled into view on each choice,
+  // and once more when they have loaded, because the box grows.
+  const [selectionCount, setSelectionCount] = useState(0)
+  const detailsRef = useRef<HTMLDivElement>(null)
+  const loadedRunId = selectedRunData?.id
+  useEffect(() => {
+    if (selectionCount === 0) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    detailsRef.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' })
+  }, [selectionCount, loadedRunId, selected.isError])
+
+  const refreshAfterFailure = async () => {
+    setHistoryRefreshed(false)
+    if (refreshRequiredConflict(failure)) void onStaleConflict()
+    const [history, claimRefreshed] = await Promise.all([
+      readable ? runs.refetch() : null,
+      client.refetchQueries({ queryKey: claimKeys.detail(organizationId, claimId), type: 'active' }, { throwOnError: true }).then(() => true, () => false),
+    ])
+    if (history?.isError || !claimRefreshed) return
+    // A refused request saved nothing. After a lost reply the run may be in the list, so the biller has to look first.
+    if (outcomeUnknown) setHistoryRefreshed(true)
+    else attempt.release()
+  }
 
   return (
     <section className="space-y-3 border-t border-slate-200 pt-4" aria-labelledby="pricing-history-title">
@@ -71,10 +92,11 @@ export function PricingHistory({
         {canCreate && (
           <Button
             type="button"
-            disabled={!structureWritable || writesBlocked || pricingPending || create.isError || runs.isFetching ||
+            disabled={!structureWritable || writesBlocked || pricingPending || failure !== null || runs.isFetching ||
               (!readable && create.isSuccess && !allowCreateAgain) ||
               (readable && (runs.isError || selected.isError || selected.isFetching))}
             onClick={() => {
+              setHistoryRefreshed(false)
               if (!readable && create.isSuccess && !allowCreateAgain) {
                 create.reset()
                 setAllowCreateAgain(true)
@@ -84,10 +106,9 @@ export function PricingHistory({
                 onSuccess: (result) => {
                   setSelectedRunId(result.id)
                   setCreatedRun(result)
+                  setSelectionCount((count) => count + 1)
                 },
                 onError: (error) => {
-                  void client.invalidateQueries({ queryKey: claimKeys.pricingRuns(organizationId, claimId) })
-                  void client.invalidateQueries({ queryKey: claimKeys.detail(organizationId, claimId) })
                   if (refreshRequiredConflict(error)) void onStaleConflict()
                 },
               })
@@ -130,6 +151,7 @@ export function PricingHistory({
                 onClick={() => {
                   setSelectedRunId(run.id)
                   setCreatedRun(null)
+                  setSelectionCount((count) => count + 1)
                 }}
               >
                 {selectedRunId === run.id ? 'Selected run' : 'Inspect run'}
@@ -139,7 +161,7 @@ export function PricingHistory({
         </ul>
       )}
       {selectedRunId && (
-        <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+        <div ref={detailsRef} className="scroll-mb-6 scroll-mt-24 rounded-md border border-slate-200 bg-slate-50 p-3">
           {readable && selected.isPending && <Skeleton className="h-16 w-full" />}
           {selected.isError && <Alert tone="danger">{describeApiFailure(selected.error, 'Pricing run')}</Alert>}
           {selected.isError && !isInaccessible(selected.error) && (
@@ -197,27 +219,34 @@ export function PricingHistory({
           )}
         </div>
       )}
-      {create.isError && (
+      {failure !== null && (
         <div className="space-y-2">
           <Alert tone="danger">
-            {isContextUnresolved
-              ? 'Pricing was refused because the bound commercial context is unresolved. Review the bound provider contract and tariff setup; no pricing run was saved.'
-              : describeApiFailure(create.error, 'Pricing')}
+            {outcomeUnknown
+              ? `The answer to the last pricing request was lost, so a run may already be saved.${failure instanceof ApiClientError && failure.requestId ? ` Request ID: ${failure.requestId}` : ''}`
+              : isContextUnresolved
+                ? 'Pricing was refused because the bound commercial context is unresolved. Review the bound provider contract and tariff setup; no pricing run was saved.'
+                : describeApiFailure(failure, 'Pricing')}
           </Alert>
-          <p className="text-xs text-slate-600">No request is retried. Refresh the saved run history and claim before another deliberate pricing request.</p>
-          {readable && (
-            <Button
-              type="button"
-              className={secondaryButton}
-              disabled={runs.isFetching}
-              onClick={async () => {
-                const refreshed = await runs.refetch()
-                await client.refetchQueries({ queryKey: claimKeys.detail(organizationId, claimId), type: 'active' })
-                if (!refreshed.isError) create.reset()
-              }}
-            >
+          <p className="text-xs text-slate-600">
+            No request is retried. Claim edits and pricing are paused until the claim and its run history are refreshed{outcomeUnknown ? ' and you have checked the runs' : ''}.
+          </p>
+          {outcomeUnknown && !readable ? (
+            <p className="text-sm text-slate-700">You cannot see the pricing history. Ask someone with access to check it before another request.</p>
+          ) : (
+            <Button type="button" className={secondaryButton} disabled={runs.isFetching} onClick={() => void refreshAfterFailure()}>
               Refresh claim and pricing history
             </Button>
+          )}
+          {outcomeUnknown && readable && historyRefreshed && !runs.isError && (
+            <div className="space-y-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-sm">
+              <p>
+                The history is refreshed: {runs.data?.length ?? 0} saved. Check the runs above. If the lost run is there, use it and do not price again.
+              </p>
+              <Button type="button" className={secondaryButton} disabled={runs.isFetching} onClick={attempt.release}>
+                I have checked the runs
+              </Button>
+            </div>
           )}
         </div>
       )}

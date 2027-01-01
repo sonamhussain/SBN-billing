@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
 import { usePermission } from '../../shared/auth/usePermission.ts'
@@ -16,16 +16,18 @@ import {
   claimKeys,
   useClaimDetail,
   useCreateClaim,
+  useClaimSourceConflict,
   useEncounterClaims,
+  usePricingAttempt,
   useRunCodingReceipts,
 } from './claim.queries.ts'
 import type { ClaimRead, RunCodingReceipts } from './claim.types.ts'
 import { PricingHistory } from './PricingHistory.tsx'
-import { useIsMutating, useMutationState, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   claimCreationAllowed,
-  refreshRequiredConflict,
   readOnlyPricingHistoryAllowed,
+  refreshRequiredConflict,
   receiptConflict as hasReceiptConflict,
 } from './claim-state.ts'
 
@@ -161,10 +163,12 @@ function claimBindingIsCurrent(claim: ClaimRead, handoff: PreClaimA6Handoff, enc
 export function ClaimSection({
   encounterId,
   selectedAssessment,
+  selectionCount = 0,
   blocked,
 }: {
   encounterId: string
   selectedAssessment: ReadinessAssessment | null
+  selectionCount?: number
   blocked: boolean
 }) {
   const { organizationId } = useOrganization()
@@ -181,25 +185,41 @@ export function ClaimSection({
   const [pricingReset, setPricingReset] = useState(0)
   const [structureBusy, setStructureBusy] = useState(false)
   const [structureConflict, setStructureConflict] = useState(false)
-  const [staleConflict, setStaleConflict] = useState(false)
   const [failedReceiptRunId, setFailedReceiptRunId] = useState('')
   const historyClaim = claimHistory?.find((claim) => claim.id === openedClaimId)
   const targetAssessmentId = historyClaim?.preClaimReadinessAssessmentId ?? selectedAssessment?.id ?? ''
   const handoffQuery = useA6Handoff(targetAssessmentId, canReadHandoff)
+  const refetchHandoff = handoffQuery.refetch
+  // Writes need a handoff that was read after the last event that could have made it stale: a claim was opened or closed,
+  // or the server reported a newer validation. Each such event makes a new key, and only a successful read confirms it.
+  const [handoffRequest, setHandoffRequest] = useState(0)
+  const [verifiedKey, setVerifiedKey] = useState('')
+  const verificationKey = `${handoffRequest}:${openedClaimId}:${targetAssessmentId}`
+  const handoffVerified = verifiedKey === verificationKey
+  const requestFreshHandoff = useCallback(() => setHandoffRequest((request) => request + 1), [])
+  useEffect(() => {
+    if (!canReadHandoff || targetAssessmentId === '') return
+    let current = true
+    void refetchHandoff().then((result) => {
+      if (current && result.isSuccess) setVerifiedKey(verificationKey)
+    })
+    return () => {
+      current = false
+    }
+  }, [canReadHandoff, refetchHandoff, targetAssessmentId, verificationKey])
+  // The assessment is chosen in the Readiness section above, so its box here is scrolled into view on each choice,
+  // and once more when its handoff has loaded, because the box grows and Create claim sits at its end.
+  const selectedBoxRef = useRef<HTMLDivElement>(null)
+  const handoffPending = handoffQuery.isPending
+  useEffect(() => {
+    if (selectionCount === 0) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    selectedBoxRef.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
+  }, [selectionCount, handoffPending])
   const claimDetail = useClaimDetail(organizationId, openedClaimId, canReadClaims && openedClaimId !== '')
   const create = useCreateClaim(organizationId, encounterId)
-  const pricingBusy = useIsMutating({
-    mutationKey: claimKeys.pricingCreate(organizationId, openedClaimId),
-    status: 'pending',
-  }) > 0
-  const pricingMutationErrors = useMutationState({
-    filters: { mutationKey: claimKeys.pricingCreate(organizationId, openedClaimId) },
-    select: (mutation) => mutation.state.error,
-  })
-  const latestPricingMutationError = pricingMutationErrors.at(-1)
-  const uncertainPricingResult = latestPricingMutationError !== undefined &&
-    (latestPricingMutationError instanceof TypeError ||
-      (latestPricingMutationError instanceof ApiClientError && latestPricingMutationError.status >= 500))
+  const pricingAttempt = usePricingAttempt(organizationId, openedClaimId)
+  const sourceConflict = useClaimSourceConflict(organizationId, openedClaimId)
   const onDataConflictChange = useCallback((blocked: boolean) => setStructureConflict(blocked), [])
   const handoff = handoffQuery.data
   const isSelectedAssessmentReady = selectedAssessment?.state === 'READY_FOR_REVIEW'
@@ -221,11 +241,19 @@ export function ClaimSection({
   const receiptData = receiptDenied ? undefined : receipts.data
   const receiptIntegrity = handoffV2 && receiptData ? hasReceiptIntegrity(handoffV2, receiptData) : null
   const currentReceiptRunId = handoffV2?.validationRun.id ?? ''
+  const receiptConflict = Boolean(handoffV2 && (hasReceiptConflict({
+    receiptIntegrity,
+    showDetails: showReceiptDetails,
+    isFetching: receipts.isFetching,
+    isError: receipts.isError,
+    forbidden: receiptForbidden,
+  }) || failedReceiptRunId === currentReceiptRunId))
   useEffect(() => {
     if (receipts.isSuccess) {
       // oxlint-disable-next-line react/set-state-in-effect
       setFailedReceiptRunId('')
-    } else if (
+    }
+    else if (
       receipts.error instanceof ApiClientError &&
       receipts.error.status !== 403 &&
       currentReceiptRunId !== ''
@@ -234,13 +262,6 @@ export function ClaimSection({
       setFailedReceiptRunId(currentReceiptRunId)
     }
   }, [currentReceiptRunId, receipts.error, receipts.isSuccess])
-  const receiptConflict = Boolean(handoffV2 && (hasReceiptConflict({
-    receiptIntegrity,
-    showDetails: showReceiptDetails,
-    isFetching: receipts.isFetching,
-    isError: receipts.isError,
-    forbidden: receiptForbidden,
-  }) || failedReceiptRunId === currentReceiptRunId))
   const bindingValid = Boolean(
     canReadClaims &&
     handoffValid &&
@@ -257,9 +278,9 @@ export function ClaimSection({
     ? (claimHistory ?? []).filter((claim) => claim.preClaimReadinessAssessmentId === historyClaim.preClaimReadinessAssessmentId)
     : []
   const contextIntegrityValid = handoffValid && bindingValid && !receiptConflict
-  const writesBlocked = blocked || !bindingValid || receiptConflict || structureConflict || staleConflict || uncertainPricingResult ||
-    create.isPending || create.isError || structureBusy || pricingBusy ||
-    claimDetail.isFetching || claimDetail.isError || handoffQuery.isFetching || handoffQuery.isError ||
+  const writesBlocked = blocked || !bindingValid || receiptConflict || structureConflict || !handoffVerified || create.isPending || create.isError || structureBusy ||
+    pricingAttempt.pending || pricingAttempt.failure !== null || sourceConflict.sourceIds.length > 0 ||
+    claimDetail.isFetching || claimDetail.isError || handoffQuery.fetchStatus !== 'idle' || handoffQuery.isError ||
     openedAssessmentMatches.length > 1 || (Boolean(openedClaimId) && (!claimHistory || claims.isError || claims.isFetching || !canReadClaims))
   const matchingClaims = selectedAssessment
     ? (claimHistory ?? []).filter((claim) => claim.preClaimReadinessAssessmentId === selectedAssessment.id)
@@ -277,29 +298,11 @@ export function ClaimSection({
     writesBlocked,
     blocked,
   })
-  const handleStaleConflict = useCallback(async () => {
-    setStaleConflict(true)
-    const result = await handoffQuery.refetch()
-    const freshValid = Boolean(result.data && isValidHandoff(
-      result.data,
-      targetAssessmentId,
-      historyClaim?.source.validationRunId ?? selectedAssessment?.validationRunId,
-      encounterId,
-    ))
-    setStaleConflict(!freshValid)
-  }, [encounterId, handoffQuery, historyClaim?.source.validationRunId, selectedAssessment?.validationRunId, targetAssessmentId])
-  const refreshUncertainPricing = async () => {
-    await Promise.all([
-      client.refetchQueries({ queryKey: claimKeys.detail(organizationId, openedClaimId), type: 'active' }),
-      client.refetchQueries({ queryKey: claimKeys.pricingRuns(organizationId, openedClaimId), type: 'active' }),
-    ])
-    const detailState = client.getQueryState(claimKeys.detail(organizationId, openedClaimId))
-    const runsState = client.getQueryState(claimKeys.pricingRuns(organizationId, openedClaimId))
-    if (detailState?.status === 'success' && runsState?.status === 'success') {
-      client.getMutationCache().findAll({ mutationKey: claimKeys.pricingCreate(organizationId, openedClaimId) })
-        .forEach((mutation) => client.getMutationCache().remove(mutation))
-    }
-  }
+  const handleStaleConflict = useCallback(async () => requestFreshHandoff(), [requestFreshHandoff])
+  const rereadHandoff = useCallback(async () => {
+    const result = await refetchHandoff()
+    return result.isSuccess ? result.data : undefined
+  }, [refetchHandoff])
 
   const structureChanged = () => {
     setShowReceiptDetails(false)
@@ -343,6 +346,7 @@ export function ClaimSection({
                       setCreateError('')
                       setShowReceiptDetails(false)
                       create.reset()
+                      requestFreshHandoff()
                       setOpenedClaimId(openedClaimId === claim.id ? '' : claim.id)
                     }}
                   >
@@ -359,7 +363,7 @@ export function ClaimSection({
         <p className="mt-4 text-sm text-slate-600">Close the opened claim to act on the separately selected assessment.</p>
       )}
       {selectedAssessment && (!openedClaimId || historyClaim?.preClaimReadinessAssessmentId === selectedAssessment.id) && (
-        <div className="mt-4 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
+        <div ref={selectedBoxRef} className="mt-4 scroll-mt-24 space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3">
           <p className="font-medium">Selected assessment</p>
           <p className="break-all text-xs text-slate-600">{selectedAssessment.id} · {selectedAssessment.state} · validation run {selectedAssessment.validationRunId}</p>
           {matchingClaims.length > 1 && <Alert tone="danger">Multiple claims match this assessment. Creation and editing are stopped; retain history and resolve the duplicate.</Alert>}
@@ -373,7 +377,7 @@ export function ClaimSection({
           {canReadHandoff && handoffQuery.isPending && <Skeleton className="h-10 w-full" />}
           {handoffQuery.isError && <Alert tone="danger">{describeApiFailure(handoffQuery.error, 'Pre-claim handoff')} Changes are unavailable until the handoff is refreshed.</Alert>}
           {handoffQuery.isError && (
-            <Button type="button" className={secondaryButton} disabled={handoffQuery.isFetching} onClick={() => void handoffQuery.refetch()}>
+            <Button type="button" className={secondaryButton} disabled={handoffQuery.isFetching} onClick={requestFreshHandoff}>
               Refresh handoff
             </Button>
           )}
@@ -444,9 +448,9 @@ export function ClaimSection({
                       setCreateError('A claim was created in another tab. Encounter history is refreshing; open the exact assessment match.')
                       void client.invalidateQueries({ queryKey: claimKeys.encounterClaims(organizationId, encounterId) })
                     } else {
+                      if (refreshRequiredConflict(error)) requestFreshHandoff()
                       setCreateError(describeApiFailure(error, 'Claim creation'))
                     }
-                    if (refreshRequiredConflict(error)) void handleStaleConflict()
                   },
                 })
               }}
@@ -461,6 +465,7 @@ export function ClaimSection({
               className={secondaryButton}
               disabled={claims.isFetching}
               onClick={() => {
+                requestFreshHandoff()
                 void claims.refetch().then((result) => {
                   if (!result.isError) {
                     create.reset()
@@ -480,22 +485,14 @@ export function ClaimSection({
           {!canReadHandoff && <Alert tone="danger">Handoff access is unavailable. The claim remains in history, but edits are blocked.</Alert>}
           {handoffQuery.isError && <Alert tone="danger">{describeApiFailure(handoffQuery.error, 'Pre-claim handoff')} Claim edits are blocked.</Alert>}
           {handoffQuery.isError && (
-            <Button type="button" className={secondaryButton} disabled={handoffQuery.isFetching} onClick={() => void handoffQuery.refetch()}>
+            <Button type="button" className={secondaryButton} disabled={handoffQuery.isFetching} onClick={requestFreshHandoff}>
               Refresh handoff
             </Button>
           )}
           {claimDetail.isPending && <Skeleton className="h-12 w-full" />}
           {claimDetail.isError && <Alert tone="danger">{describeApiFailure(claimDetail.error, 'Claim')} Claim edits are paused.</Alert>}
           {claimDetail.data && openedAssessmentMatches.length > 1 && <Alert tone="danger">Multiple claims match this assessment. History remains readable, but edits are stopped.</Alert>}
-          {claimDetail.data && !claimDetail.isError && !handoffQuery.isFetching && !bindingValid && <Alert tone="danger">Claim identity or current handoff binding does not match. The claim remains readable; edits are blocked.</Alert>}
-          {uncertainPricingResult && (
-            <Alert tone="danger">
-              The pricing reply was lost or the server failed after the request. A run may have been saved. Writes are paused until the claim and run list refresh successfully.
-              <Button type="button" className={`${secondaryButton} mt-2`} onClick={() => void refreshUncertainPricing()}>
-                Refresh claim and pricing history
-              </Button>
-            </Alert>
-          )}
+          {claimDetail.data && !claimDetail.isError && !bindingValid && <Alert tone="danger">Claim identity or current handoff binding does not match. The claim remains readable; edits are blocked.</Alert>}
           {claimDetail.data && readOnlyPricingHistoryAllowed(readablePricing, true, bindingValid) && (
             <PricingHistory
               key={`${organizationId}:${openedClaimId}:read-only`}
@@ -527,6 +524,7 @@ export function ClaimSection({
                 onBusyChange={setStructureBusy}
                 onStructureChanged={structureChanged}
                 onDataConflictChange={onDataConflictChange}
+                onRefreshHandoff={rereadHandoff}
                 onStaleConflict={handleStaleConflict}
               />
               <PricingHistory
@@ -553,6 +551,7 @@ export function ClaimSection({
                 onStructureChanged={structureChanged}
                 onDataConflictChange={onDataConflictChange}
                 onStaleConflict={handleStaleConflict}
+                onRefreshHandoff={rereadHandoff}
               />
             )}
         </div>

@@ -27,6 +27,8 @@ import { useState } from 'react'
 function BillingWorkspace({ encounter }: { encounter: Encounter }) {
   const { organizationId } = useOrganization()
   const [selectedAssessment, setSelectedAssessment] = useState<ReadinessAssessment | null>(null)
+  // Counts every "Use assessment for claim" click, so a repeated click brings the claim box into view again.
+  const [selectionCount, setSelectionCount] = useState(0)
   const [validationGeneration, setValidationGeneration] = useState(0)
   const { can } = usePermission()
   const contextReadable = can('encounterBillingContext.read')
@@ -66,11 +68,19 @@ function BillingWorkspace({ encounter }: { encounter: Encounter }) {
         }}
       />
 
-      <ReadinessSection key={`${encounter.id}:${validationGeneration}`} encounterId={encounter.id} onSelectForClaim={setSelectedAssessment} />
+      <ReadinessSection
+        key={`${encounter.id}:${validationGeneration}`}
+        encounterId={encounter.id}
+        onSelectForClaim={(assessment) => {
+          setSelectedAssessment(assessment)
+          setSelectionCount((count) => count + 1)
+        }}
+      />
       <ClaimSection
         key={`${organizationId}:${encounter.id}:${validationGeneration}:${selectedAssessment?.id ?? ''}`}
         encounterId={encounter.id}
         selectedAssessment={selectedAssessment}
+        selectionCount={selectionCount}
         blocked={blocked}
       />
     </>

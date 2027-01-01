@@ -14,8 +14,9 @@ import { Alert } from '../../shared/ui/Alert.tsx'
 import { Button } from '../../shared/ui/Button.tsx'
 import { Dialog } from '../../shared/ui/Dialog.tsx'
 import { EmptyState } from '../../shared/ui/EmptyState.tsx'
+import { ReorderableList } from '../../shared/ui/ReorderableList.tsx'
 import { Skeleton } from '../../shared/ui/Skeleton.tsx'
-import { claimKeys, useClaimDiagnoses, useClaimLines, useClaimStructureMutations } from './claim.queries.ts'
+import { claimKeys, useClaimDiagnoses, useClaimLines, useClaimSourceConflict, useClaimStructureMutations } from './claim.queries.ts'
 import { listClaimDiagnoses, listClaimLines } from './claim.api.ts'
 import type { ClaimDiagnosis, ClaimLine } from './claim.types.ts'
 import type { PreClaimA6Handoff } from '../readiness/readiness.types.ts'
@@ -40,28 +41,22 @@ function ActivitySource({ activity }: { activity: EncounterActivity }) {
 
 function LineRow({
   line,
-  index,
-  lineCount,
   activeDiagnoses,
   disabled,
   canUpdate,
   linkDisabled,
   sourceEligible,
   onRemove,
-  onMove,
   onOpenPointers,
 }: {
   line: ClaimLine
-  index: number
-  lineCount: number
   activeDiagnoses: ClaimDiagnosis[]
   disabled: boolean
   canUpdate: boolean
   linkDisabled: boolean
   sourceEligible: boolean
   onRemove: () => Promise<void>
-  onMove: (direction: -1 | 1) => void
-  onOpenPointers: (button: HTMLButtonElement) => void
+  onOpenPointers: () => void
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { can } = usePermission()
@@ -86,10 +81,8 @@ function LineRow({
       </div>
       {canUpdate && (
         <div className="flex flex-wrap gap-2">
-          <Button type="button" className={secondaryButton} disabled={disabled || index === 0} onClick={() => onMove(-1)}>Move up</Button>
-          <Button type="button" className={secondaryButton} disabled={disabled || index === lineCount - 1} onClick={() => onMove(1)}>Move down</Button>
           {can('claimLine.update') && can('claimDiagnosis.read') && (
-            <Button type="button" className={secondaryButton} disabled={linkDisabled} onClick={(event) => onOpenPointers(event.currentTarget)}>Link diagnoses</Button>
+            <Button type="button" className={secondaryButton} disabled={linkDisabled} onClick={onOpenPointers}>Link diagnoses</Button>
           )}
           {can('claimLine.update') && (
             <Dialog
@@ -130,6 +123,7 @@ export function ClaimStructure({
   onStructureChanged,
   onDataConflictChange,
   onStaleConflict,
+  onRefreshHandoff,
 }: {
   encounterId: string
   claimId: string
@@ -140,6 +134,7 @@ export function ClaimStructure({
   onStructureChanged: () => void
   onDataConflictChange: (blocked: boolean) => void
   onStaleConflict: () => Promise<void>
+  onRefreshHandoff: () => Promise<PreClaimA6Handoff | undefined>
 }) {
   const { organizationId } = useOrganization()
   const { can } = usePermission()
@@ -151,6 +146,7 @@ export function ClaimStructure({
   const activities = useEncounterActivities(encounterId, can('encounterActivity.read'))
   const encounterDiagnoses = useEncounterDiagnoses(encounterId, can('encounterDiagnosis.read'))
   const mutations = useClaimStructureMutations(organizationId, claimId, encounterId)
+  const sourceConflict = useClaimSourceConflict(organizationId, claimId)
   const [roleCode, setRoleCode] = useState<(typeof roleCodes)[number] | ''>('')
   const [newDiagnosisId, setNewDiagnosisId] = useState('')
   const [notice, setNotice] = useState('')
@@ -161,7 +157,6 @@ export function ClaimStructure({
   const [pointerIds, setPointerIds] = useState<string[]>([])
   const [confirmClear, setConfirmClear] = useState(false)
   const [pointerNotice, setPointerNotice] = useState('')
-  const pointerTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const busy = [
     mutations.addLine,
@@ -181,7 +176,7 @@ export function ClaimStructure({
   const readsForbidden = [activities.error, encounterDiagnoses.error, lines.error, diagnoses.error].some(
     (error) => error instanceof ApiClientError && (error.status === 403 || error.status === 404),
   )
-  const hasSourceError = handoff ? activities.isError || encounterDiagnoses.isError : false
+  const hasSourceError = activities.isError || encounterDiagnoses.isError
   const dataConflict = hasStructureConflict({
     linesError: lines.isError,
     diagnosesError: diagnoses.isError,
@@ -211,6 +206,15 @@ export function ClaimStructure({
     onDataConflictChange(dataConflict)
     return () => onDataConflictChange(false)
   }, [dataConflict, onDataConflictChange])
+
+  // Messages stand at the top of this section while the rows being edited can be far below, so each new message is
+  // scrolled into view. withFailure clears the old one first, so the same message shown again scrolls again.
+  const messagesRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!failure && !notice) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    messagesRef.current?.scrollIntoView?.({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' })
+  }, [failure, notice])
 
   const withFailure = async (action: () => Promise<void>) => {
     setFailure('')
@@ -250,7 +254,30 @@ export function ClaimStructure({
     return { freshLines, freshDiagnoses }
   }
 
-  const reorder = (kind: 'line' | 'diagnosis', id: string, direction: -1 | 1) =>
+  const refreshSources = async () => {
+    const [freshLines, freshDiagnoses, freshActivities, freshSources] = await Promise.all([
+      canReadLines ? lines.refetch() : null,
+      canReadDiagnoses ? diagnoses.refetch() : null,
+      canReadActivities ? activities.refetch() : null,
+      canReadEncounterDiagnoses ? encounterDiagnoses.refetch() : null,
+    ])
+    if (sourceConflict.sourceIds.length === 0) return
+    if ([freshLines, freshDiagnoses, freshActivities, freshSources].some((result) => result?.isError)) return
+    const freshHandoff = await onRefreshHandoff()
+    if (!freshHandoff) return
+    const { encounterActivityIds, encounterDiagnosisIds } = freshHandoff.exactReferences
+    const offered = [
+      ...(freshActivities?.data ?? []).filter((item) => item.removedAt === null && encounterActivityIds.includes(item.id)),
+      ...(freshSources?.data ?? []).filter((item) => encounterDiagnosisIds.includes(item.id)),
+    ]
+    if (offered.some((item) => sourceConflict.sourceIds.includes(item.id))) return
+    sourceConflict.release()
+    mutations.addLine.reset()
+    mutations.addDiagnosis.reset()
+    setFailure('')
+  }
+
+  const reorder = (kind: 'line' | 'diagnosis', id: string, toIndex: number) =>
     withFailure(async () => {
       const currentIds = kind === 'line' ? activeLines.map((item) => item.id) : activeClaimDiagnoses.map((item) => item.id)
       const { freshLines, freshDiagnoses } = await reloadStructure({ lines: true, diagnoses: kind === 'diagnosis' })
@@ -260,15 +287,14 @@ export function ClaimStructure({
         return
       }
       if (JSON.stringify(currentIds) !== JSON.stringify(freshIds)) {
-        setNotice('The structure changed while you were viewing it. The current order is loaded; review it and choose Move again to confirm.')
+        setNotice('The structure changed while you were viewing it. The current order is loaded; review it and move the row again to confirm.')
         onStructureChanged()
         return
       }
       const index = freshIds.indexOf(id)
-      const next = index + direction
-      if (index < 0 || next < 0 || next >= freshIds.length) return
-      const reordered = [...freshIds]
-      ;[reordered[index], reordered[next]] = [reordered[next], reordered[index]]
+      if (index < 0 || toIndex < 0 || toIndex >= freshIds.length || toIndex === index) return
+      const reordered = freshIds.filter((other) => other !== id)
+      reordered.splice(toIndex, 0, id)
       if (kind === 'line') await mutations.reorderLines.mutateAsync(reordered)
       else await mutations.reorderDiagnoses.mutateAsync(reordered)
       onStructureChanged()
@@ -329,11 +355,19 @@ export function ClaimStructure({
         <h3 id="claim-structure-title" className="font-semibold text-slate-950">Claim structure</h3>
         <p className="text-xs text-slate-600">Only exact encounter source IDs in this assessment&apos;s handoff are eligible. Source facts remain read-only.</p>
       </div>
-      {(failure || mutations.addLine.error || mutations.reorderLines.error || mutations.removeLine.error ||
-        mutations.addDiagnosis.error || mutations.reorderDiagnoses.error || mutations.removeDiagnosis.error || mutations.setLineDiagnoses.error) && (
-        <Alert tone="danger">{failure || 'A claim structure change failed. Refresh the claim before trying again.'}</Alert>
-      )}
-      {notice &&       <Alert>{notice}</Alert>}
+      <div ref={messagesRef} className="scroll-mb-6 scroll-mt-24 space-y-4 empty:hidden">
+        {(failure || mutations.addLine.error || mutations.reorderLines.error || mutations.removeLine.error ||
+          mutations.addDiagnosis.error || mutations.reorderDiagnoses.error || mutations.removeDiagnosis.error || mutations.setLineDiagnoses.error) && (
+          <Alert tone="danger">{failure || 'A claim structure change failed. Refresh the claim before trying again.'}</Alert>
+        )}
+        {notice && <Alert tone="danger">{notice}</Alert>}
+        {sourceConflict.sourceIds.length > 0 && (
+          <Alert tone="danger">
+            The server refused source {sourceConflict.sourceIds.join(', ')} because it is not in this claim&apos;s handoff. Edits and pricing are blocked.
+            Refresh claim and encounter sources. They stay blocked while that source is still offered; in that case, run a new validation and readiness assessment.
+          </Alert>
+        )}
+      </div>
       {sourceLoading && <Skeleton className="h-12 w-full" />}
       {hasSourceError && <Alert tone="danger">Encounter sources could not be refreshed. Source selection is paused.</Alert>}
       {!canReadActivities && <p className="text-sm text-slate-600">Encounter activities are not available to you; line source selection is hidden.</p>}
@@ -348,14 +382,7 @@ export function ClaimStructure({
         type="button"
         className={secondaryButton}
         disabled={sourceLoading || readsForbidden}
-        onClick={() => {
-          const reads: Promise<unknown>[] = []
-          if (canReadLines) reads.push(lines.refetch())
-          if (canReadDiagnoses) reads.push(diagnoses.refetch())
-          if (canReadActivities) reads.push(activities.refetch())
-          if (canReadEncounterDiagnoses) reads.push(encounterDiagnoses.refetch())
-          void Promise.all(reads)
-        }}
+        onClick={() => void refreshSources()}
       >
         Refresh claim and encounter sources
       </Button>
@@ -368,9 +395,16 @@ export function ClaimStructure({
         {diagnoses.isError && <Alert tone="danger">Claim diagnoses could not be loaded. Editing is paused.</Alert>}
         {activeClaimDiagnoses.length === 0 && activeDiagnosesResult && !diagnoses.isError && <EmptyState title="No diagnoses assigned to this claim" />}
         {activeClaimDiagnoses.length > 0 && (
-          <ul className="divide-y divide-slate-200 rounded-md border border-slate-200">
-            {activeClaimDiagnoses.map((diagnosis, index) => (
-              <li key={diagnosis.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+          <ReorderableList
+            items={activeClaimDiagnoses}
+            itemLabel={(diagnosis) => `diagnosis ${diagnosis.source.code}`}
+            maxHeight="max-h-40"
+            reorderable={can('claimDiagnosis.update')}
+            disabled={diagnosesBlocked || !canReadLines}
+            onMove={(id, toIndex) => void reorder('diagnosis', id, toIndex)}
+          >
+            {(diagnosis) => (
+              <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
                 <span>
                   {diagnosis.sequence}. {diagnosis.source.code} — {diagnosis.source.displayName}
                   <span className="ml-2 font-medium">{diagnosis.roleCode}</span>
@@ -378,8 +412,6 @@ export function ClaimStructure({
                 </span>
                 {can('claimDiagnosis.update') && (
                   <div className="flex gap-2">
-                    <Button type="button" className={secondaryButton} disabled={diagnosesBlocked || !canReadLines || index === 0} onClick={() => void reorder('diagnosis', diagnosis.id, -1)}>Move up</Button>
-                    <Button type="button" className={secondaryButton} disabled={diagnosesBlocked || !canReadLines || index === activeClaimDiagnoses.length - 1} onClick={() => void reorder('diagnosis', diagnosis.id, 1)}>Move down</Button>
                     <Dialog
                       trigger={<Button type="button" className={secondaryButton} disabled={diagnosesBlocked || !canReadLines}>Remove</Button>}
                       title="Remove claim diagnosis"
@@ -421,9 +453,9 @@ export function ClaimStructure({
                     </Dialog>
                   </div>
                 )}
-              </li>
-            ))}
-          </ul>
+              </div>
+            )}
+          </ReorderableList>
         )}
         {can('claimDiagnosis.create') && (
           <form
@@ -449,8 +481,8 @@ export function ClaimStructure({
               </select>
             </label>
             <label className="text-sm">
-              Role (required)
-              <select className="mt-1 min-h-10 rounded-md border border-slate-300 bg-white px-3" value={roleCode} onChange={(event) => setRoleCode(event.target.value as typeof roleCode)} disabled={diagnosesBlocked || !diagnosisSourceWritable}>
+              Role <span aria-hidden="true" className="text-red-600">*</span>
+              <select aria-required="true" className="mt-1 min-h-10 rounded-md border border-slate-300 bg-white px-3" value={roleCode} onChange={(event) => setRoleCode(event.target.value as typeof roleCode)} disabled={diagnosesBlocked || !diagnosisSourceWritable}>
                 <option value="">Choose role</option>
                 {roleCodes.map((role) => <option key={role} value={role}>{role}</option>)}
               </select>
@@ -467,40 +499,39 @@ export function ClaimStructure({
         {lines.isError && <Alert tone="danger">Claim lines could not be loaded. Editing is paused.</Alert>}
         {activeLines.length === 0 && activeLinesResult && !lines.isError && <EmptyState title="No service lines on this claim" />}
         {activeLines.length > 0 && (
-          <ul className="divide-y divide-slate-200 rounded-md border border-slate-200">
-            {activeLines.map((line, index) => (
-              <li key={line.id} className="border-b border-slate-200 last:border-b-0">
-                <LineRow
-                  line={line}
-                  index={index}
-                  lineCount={activeLines.length}
-                  activeDiagnoses={activeClaimDiagnoses}
-                  disabled={linesBlocked}
-                  linkDisabled={pointersBlocked}
-                  canUpdate={can('claimLine.update')}
-                  sourceEligible={handoff ? activityRefs.includes(line.source.encounterActivityId) : true}
-                  onMove={(direction) => void reorder('line', line.id, direction)}
-                  onOpenPointers={(button) => {
-                    pointerTriggerRef.current = button
-                    void openPointers(line)
-                  }}
-                  onRemove={() =>
-                    withFailure(async () => {
-                      const { freshLines } = await reloadStructure({ lines: true, diagnoses: false })
-                      const fresh = freshLines.find((item) => item.id === line.id)
-                      if (!fresh || JSON.stringify(fresh) !== JSON.stringify(line)) {
-                        setNotice('This line changed while confirmation was open. Review the refreshed state before removing it.')
-                        onStructureChanged()
-                        return
-                      }
-                      await mutations.removeLine.mutateAsync(line.id)
+          <ReorderableList
+            items={activeLines}
+            itemLabel={(line) => `line ${line.sequence}`}
+            maxHeight="max-h-80"
+            reorderable={can('claimLine.update')}
+            disabled={linesBlocked}
+            onMove={(id, toIndex) => void reorder('line', id, toIndex)}
+          >
+            {(line) => (
+              <LineRow
+                line={line}
+                activeDiagnoses={activeClaimDiagnoses}
+                disabled={linesBlocked}
+                linkDisabled={pointersBlocked}
+                canUpdate={can('claimLine.update')}
+                sourceEligible={handoff ? activityRefs.includes(line.source.encounterActivityId) : true}
+                onOpenPointers={() => void openPointers(line)}
+                onRemove={() =>
+                  withFailure(async () => {
+                    const { freshLines } = await reloadStructure({ lines: true, diagnoses: false })
+                    const fresh = freshLines.find((item) => item.id === line.id)
+                    if (!fresh || JSON.stringify(fresh) !== JSON.stringify(line)) {
+                      setNotice('This line changed while confirmation was open. Review the refreshed state before removing it.')
                       onStructureChanged()
-                    })
-                  }
-                />
-              </li>
-            ))}
-          </ul>
+                      return
+                    }
+                    await mutations.removeLine.mutateAsync(line.id)
+                    onStructureChanged()
+                  })
+                }
+              />
+            )}
+          </ReorderableList>
         )}
         {can('claimLine.create') && (
           <div className="space-y-2">
@@ -515,7 +546,7 @@ export function ClaimStructure({
                   disabled={linesBlocked || !activitySourceWritable}
                   onClick={() =>
                     void withFailure(async () => {
-                      await mutations.addLine.mutateAsync(activity.id)
+                      await mutations.addLine.mutateAsync({ sourceId: activity.id })
                       onStructureChanged()
                     })
                   }
@@ -538,10 +569,6 @@ export function ClaimStructure({
               setPointerLine(null)
               setPointerBaseline(null)
             }
-          }}
-          onCloseAutoFocus={(event) => {
-            event.preventDefault()
-            pointerTriggerRef.current?.focus()
           }}
         >
           <p className="text-sm text-slate-600">Choose the active claim diagnosis IDs for this line. Saving replaces the complete link set.</p>

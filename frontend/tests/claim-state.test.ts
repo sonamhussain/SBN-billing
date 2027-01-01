@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   claimCreationAllowed,
+  pricingOutcomeUnknown,
   pricingRunData,
   readOnlyPricingHistoryAllowed,
   receiptConflict,
@@ -64,3 +65,10 @@ test('failed line loading blocks pricing and further edits', () => {
   }), true)
 })
 
+test('only a 4xx answer proves that a pricing run was not saved', () => {
+  const answered = (status: number) => Object.assign(new Error('refused'), { status, code: 'ANY' })
+  assert.equal(pricingOutcomeUnknown(new TypeError('Failed to fetch')), true)
+  assert.equal(pricingOutcomeUnknown(answered(502)), true)
+  assert.equal(pricingOutcomeUnknown(answered(409)), false)
+  assert.equal(pricingOutcomeUnknown(answered(403)), false)
+})

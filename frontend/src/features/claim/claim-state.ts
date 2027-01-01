@@ -85,8 +85,23 @@ export function structureConflict({
   return linesError || diagnosesError || sourceError
 }
 
+function conflictCode(error: unknown) {
+  if (!(error instanceof Error) || !('status' in error) || error.status !== 409 || !('code' in error)) return ''
+  return String(error.code)
+}
+
 export function refreshRequiredConflict(error: unknown) {
-  if (!(error instanceof Error) || !('status' in error) || error.status !== 409 || !('code' in error)) return false
   return ['READINESS_SUPERSEDED_BY_NEWER_VALIDATION', 'VALIDATION_RUN_RECENCY_AMBIGUOUS', 'CLAIM_BINDING_INTEGRITY_CONFLICT']
-    .includes(String(error.code))
+    .includes(conflictCode(error))
+}
+
+export function sourceNotInHandoff(error: unknown) {
+  return conflictCode(error) === 'CLAIM_SOURCE_NOT_IN_HANDOFF'
+}
+
+// Only a 4xx answer says that the server refused the request and saved nothing. After a lost connection or a server
+// error the run may have been saved.
+export function pricingOutcomeUnknown(error: unknown) {
+  if (!(error instanceof Error) || !('status' in error) || typeof error.status !== 'number') return true
+  return error.status < 400 || error.status >= 500
 }
