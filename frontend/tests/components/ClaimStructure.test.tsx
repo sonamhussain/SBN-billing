@@ -6,7 +6,7 @@ import type { PreClaimA6Handoff } from '../../src/features/readiness/readiness.t
 import { PermissionProvider } from '../../src/shared/auth/PermissionProvider.tsx'
 import { OrganizationContext } from '../../src/shared/organization/organization-context.ts'
 
-const permissions = ['claimLine.read', 'claimLine.create', 'claimLine.update', 'claimDiagnosis.read', 'encounterActivity.read', 'encounterDiagnosis.read']
+const permissions = ['claimLine.read', 'claimLine.create', 'claimLine.update', 'claimDiagnosis.read', 'claimDiagnosis.update', 'encounterActivity.read', 'encounterDiagnosis.read']
 const source = (id: string) => ({ encounterActivityId: id, serviceId: null, procedureCodeId: null, quantity: '1', unitCode: null, modifierCodes: [] })
 const line = (activityId: string, sequence: number) => ({ id: `line-${activityId}`, claimId: 'claim-1', sequence, removedAt: null, claimDiagnosisIds: [], source: source(activityId) })
 const activity = (id: string) => ({ ...source(id), id, encounterId: 'encounter-1', removedAt: null })
@@ -85,4 +85,12 @@ test('a refused change is scrolled to each time, even with the same message', as
     await waitFor(() => expect((screen.getByRole('button', { name: 'Add service line' }) as HTMLButtonElement).disabled).toBe(false))
   }
   expect(writes).toEqual(['POST /api/claims/claim-1/lines', 'POST /api/claims/claim-1/lines'])
+})
+
+test('Escape from Link diagnoses returns focus to the line button', async () => {
+  const link = await screen.findAllByRole('button', { name: 'Link diagnoses' }).then((buttons) => buttons[0])
+  fireEvent.click(link)
+  await screen.findByRole('dialog', { name: 'Link line to diagnoses' })
+  fireEvent.keyDown(document, { key: 'Escape' })
+  await waitFor(() => expect(document.activeElement).toBe(link))
 })

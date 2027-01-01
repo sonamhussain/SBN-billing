@@ -381,7 +381,7 @@ export function ClaimSection({
               Refresh handoff
             </Button>
           )}
-          {canReadHandoff && handoff && !handoffValid && <Alert tone="danger">The handoff does not match this assessment, validation run and encounter, or its versioned evidence is inconsistent. Changes are blocked.</Alert>}
+          {canReadHandoff && handoff && !handoffQuery.isFetching && !handoffValid && <Alert tone="danger">The handoff does not match this assessment, validation run and encounter, or its versioned evidence is inconsistent. Changes are blocked.</Alert>}
           {handoffValid && handoff && (
             <div className="space-y-2 text-sm">
               <p>
@@ -459,6 +459,9 @@ export function ClaimSection({
             </Button>
           )}
           {createError && <Alert tone="danger">{createError}</Alert>}
+          {handoffV2 && failedReceiptRunId === handoffV2.validationRun.id && (
+            <Alert tone="danger">A coding receipt check failed for this validation run. Claim changes remain paused until a later check succeeds.</Alert>
+          )}
           {create.isError && (
             <Button
               type="button"
@@ -502,9 +505,6 @@ export function ClaimSection({
               writesBlocked
               onStaleConflict={handleStaleConflict}
             />
-          )}
-          {handoffV2 && failedReceiptRunId === currentReceiptRunId && !showReceiptDetails && (
-            <Alert tone="danger">A coding receipt check failed for this validation run. Claim changes remain paused until a later check succeeds.</Alert>
           )}
           {claimDetail.data && !claimDetail.isError && handoff && bindingValid && (
             <>

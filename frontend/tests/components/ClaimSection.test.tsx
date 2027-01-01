@@ -9,7 +9,7 @@ import { OrganizationContext } from '../../src/shared/organization/organization-
 // The whole claim section against a scripted server: the four gaps of the re-audit at 6dedf6c.
 const permissions = [
   'claim.read', 'claim.create', 'preClaimA6Handoff.read', 'claimPricing.read', 'claimPricing.create', 'claimLine.read',
-  'claimLine.create', 'claimDiagnosis.read', 'encounterActivity.read', 'encounterDiagnosis.read',
+  'claimLine.create', 'claimDiagnosis.read', 'encounterActivity.read', 'encounterDiagnosis.read', 'validationRun.read', 'codingRelease.read',
 ]
 const assessment = {
   id: 'assessment-1', validationRunId: 'validation-1', readinessPolicyVersion: 'A5-READY-1', state: 'READY_FOR_REVIEW',
@@ -43,10 +43,11 @@ const response = (body: unknown, status = 200) =>
 const refusal = (code: string, status = 409) => response({ error: { code, message: 'refused', requestId: 'request-1' } }, status)
 
 type Answer = () => Response | Promise<Response>
-let server: { claims: unknown[]; runs: unknown[]; handoff: Answer; createClaim: Answer; addLine: Answer; price: Answer }
+let server: { claims: unknown[]; runs: unknown[]; handoff: Answer; receipts: Answer; createClaim: Answer; addLine: Answer; price: Answer }
 let requests: string[]
 const sent = (request: string) => requests.filter((entry) => entry === request).length
 const HANDOFF = 'GET /api/pre-claim-readiness-assessments/assessment-1/a6-handoff'
+const RECEIPTS = 'GET /api/validation-runs/validation-1/coding-receipts'
 const CREATE = 'POST /api/pre-claim-readiness-assessments/assessment-1/claims'
 const PRICE = 'POST /api/claims/claim-1/pricing-runs'
 const ADD = 'POST /api/claims/claim-1/lines'
@@ -57,6 +58,7 @@ beforeEach(() => {
     claims: [claim],
     runs: [],
     handoff: () => response(handoff(['A', 'B'])),
+    receipts: () => response({ validationRunId: 'validation-1', validatorVersion: 'A5-VAL-2', verificationStatus: 'VERIFIED_AS_RECORDED', manifest: { manifestId: 'manifest-1', manifestSha256: 'a'.repeat(64), receiptCount: 0, receipts: [] } }),
     createClaim: () => response(claim, 201),
     addLine: () => refusal('CLAIM_SOURCE_NOT_IN_HANDOFF'),
     price: () => response(run, 201),
@@ -65,6 +67,7 @@ beforeEach(() => {
     const request = `${init?.method ?? 'GET'} ${String(input)}`
     requests.push(request)
     if (request === HANDOFF) return server.handoff()
+    if (request === RECEIPTS) return server.receipts()
     if (request === CREATE) return server.createClaim()
     if (request === PRICE) return server.price()
     if (request === ADD) return server.addLine()
@@ -256,4 +259,25 @@ test('4: a refused pricing request saved nothing, so a refresh alone releases it
   await writesHeld()
   await press('Refresh claim and pricing history')
   await writesOpen()
+})
+
+test('receipt verification failure stays visible and blocks writes after details are hidden', async () => {
+  const v1 = handoff(['A', 'B'])
+  const v2 = {
+    ...v1,
+    schemaVersion: 'PreClaimA6HandoffV2',
+    readinessPolicyVersion: 'A5-READY-2',
+    validationRun: { ...v1.validationRun, validatorVersion: 'A5-VAL-2' },
+    codingReceipts: { manifestId: 'manifest-1', manifestSha256: 'a'.repeat(64), receiptCount: 0, receipts: [] },
+  }
+  server.handoff = () => response(v2)
+  server.receipts = () => refusal('RECEIPTS_TEMPORARILY_UNAVAILABLE', 500)
+  server.claims = []
+  show()
+  await press('Show receipt details')
+  await screen.findByText(/Coding receipt details could not be verified/)
+  await press('Hide receipt details')
+  await screen.findByText(/A coding receipt check failed for this validation run/)
+  expect((await button('Create claim')).disabled).toBe(true)
+  expect(sent(RECEIPTS)).toBe(1)
 })

@@ -56,7 +56,7 @@ function LineRow({
   linkDisabled: boolean
   sourceEligible: boolean
   onRemove: () => Promise<void>
-  onOpenPointers: () => void
+  onOpenPointers: (trigger: HTMLButtonElement) => void
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { can } = usePermission()
@@ -82,7 +82,7 @@ function LineRow({
       {canUpdate && (
         <div className="flex flex-wrap gap-2">
           {can('claimLine.update') && can('claimDiagnosis.read') && (
-            <Button type="button" className={secondaryButton} disabled={linkDisabled} onClick={onOpenPointers}>Link diagnoses</Button>
+            <Button type="button" className={secondaryButton} disabled={linkDisabled} onClick={(event) => onOpenPointers(event.currentTarget)}>Link diagnoses</Button>
           )}
           {can('claimLine.update') && (
             <Dialog
@@ -157,6 +157,7 @@ export function ClaimStructure({
   const [pointerIds, setPointerIds] = useState<string[]>([])
   const [confirmClear, setConfirmClear] = useState(false)
   const [pointerNotice, setPointerNotice] = useState('')
+  const pointerTriggerRef = useRef<HTMLButtonElement>(null)
 
   const busy = [
     mutations.addLine,
@@ -515,7 +516,10 @@ export function ClaimStructure({
                 linkDisabled={pointersBlocked}
                 canUpdate={can('claimLine.update')}
                 sourceEligible={handoff ? activityRefs.includes(line.source.encounterActivityId) : true}
-                onOpenPointers={() => void openPointers(line)}
+                onOpenPointers={(trigger) => {
+                  pointerTriggerRef.current = trigger
+                  void openPointers(line)
+                }}
                 onRemove={() =>
                   withFailure(async () => {
                     const { freshLines } = await reloadStructure({ lines: true, diagnoses: false })
@@ -569,6 +573,10 @@ export function ClaimStructure({
               setPointerLine(null)
               setPointerBaseline(null)
             }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            pointerTriggerRef.current?.focus()
           }}
         >
           <p className="text-sm text-slate-600">Choose the active claim diagnosis IDs for this line. Saving replaces the complete link set.</p>
