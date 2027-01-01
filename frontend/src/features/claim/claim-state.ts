@@ -85,13 +85,6 @@ export function structureConflict({
   return linesError || diagnosesError || sourceError
 }
 
-export function pricingBusyForClaim(
-  busyState: { claimId: string; busy: boolean },
-  activeClaimId: string,
-) {
-  return busyState.claimId === activeClaimId && busyState.busy
-}
-
 export function refreshRequiredConflict(error: unknown) {
   if (!(error instanceof Error) || !('status' in error) || error.status !== 409 || !('code' in error)) return false
   return ['READINESS_SUPERSEDED_BY_NEWER_VALIDATION', 'VALIDATION_RUN_RECENCY_AMBIGUOUS', 'CLAIM_BINDING_INTEGRITY_CONFLICT']

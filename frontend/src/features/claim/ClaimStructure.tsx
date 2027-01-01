@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiClientError } from '../../shared/api/client.ts'
 import { describeApiFailure } from '../../shared/api/error-message.ts'
@@ -61,7 +61,7 @@ function LineRow({
   sourceEligible: boolean
   onRemove: () => Promise<void>
   onMove: (direction: -1 | 1) => void
-  onOpenPointers: () => void
+  onOpenPointers: (button: HTMLButtonElement) => void
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false)
   const { can } = usePermission()
@@ -89,7 +89,7 @@ function LineRow({
           <Button type="button" className={secondaryButton} disabled={disabled || index === 0} onClick={() => onMove(-1)}>Move up</Button>
           <Button type="button" className={secondaryButton} disabled={disabled || index === lineCount - 1} onClick={() => onMove(1)}>Move down</Button>
           {can('claimLine.update') && can('claimDiagnosis.read') && (
-            <Button type="button" className={secondaryButton} disabled={linkDisabled} onClick={onOpenPointers}>Link diagnoses</Button>
+            <Button type="button" className={secondaryButton} disabled={linkDisabled} onClick={(event) => onOpenPointers(event.currentTarget)}>Link diagnoses</Button>
           )}
           {can('claimLine.update') && (
             <Dialog
@@ -133,7 +133,7 @@ export function ClaimStructure({
 }: {
   encounterId: string
   claimId: string
-  handoff: PreClaimA6Handoff
+  handoff?: PreClaimA6Handoff
   writable: boolean
   writesBlocked: boolean
   onBusyChange: (busy: boolean) => void
@@ -161,6 +161,7 @@ export function ClaimStructure({
   const [pointerIds, setPointerIds] = useState<string[]>([])
   const [confirmClear, setConfirmClear] = useState(false)
   const [pointerNotice, setPointerNotice] = useState('')
+  const pointerTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const busy = [
     mutations.addLine,
@@ -180,7 +181,7 @@ export function ClaimStructure({
   const readsForbidden = [activities.error, encounterDiagnoses.error, lines.error, diagnoses.error].some(
     (error) => error instanceof ApiClientError && (error.status === 403 || error.status === 404),
   )
-  const hasSourceError = activities.isError || encounterDiagnoses.isError
+  const hasSourceError = handoff ? activities.isError || encounterDiagnoses.isError : false
   const dataConflict = hasStructureConflict({
     linesError: lines.isError,
     diagnosesError: diagnoses.isError,
@@ -190,8 +191,8 @@ export function ClaimStructure({
   const linesBlocked = editBlocked || !canReadLines || lines.isFetching || lines.isError
   const diagnosesBlocked = editBlocked || !canReadDiagnoses || diagnoses.isFetching || diagnoses.isError
   const pointersBlocked = editBlocked || linesBlocked || diagnosesBlocked
-  const activityRefs = handoff.exactReferences.encounterActivityIds ?? []
-  const diagnosisRefs = handoff.exactReferences.encounterDiagnosisIds ?? []
+  const activityRefs = handoff?.exactReferences.encounterActivityIds ?? []
+  const diagnosisRefs = handoff?.exactReferences.encounterDiagnosisIds ?? []
   const activeActivities = (activeActivitiesResult ?? []).filter((item) => item.removedAt === null && activityRefs.includes(item.id))
   const activeSources = (activeSourcesResult ?? []).filter((item) => diagnosisRefs.includes(item.id))
   const activeLines = activeLinesResult ?? []
@@ -477,9 +478,12 @@ export function ClaimStructure({
                   disabled={linesBlocked}
                   linkDisabled={pointersBlocked}
                   canUpdate={can('claimLine.update')}
-                  sourceEligible={activityRefs.includes(line.source.encounterActivityId)}
+                  sourceEligible={handoff ? activityRefs.includes(line.source.encounterActivityId) : true}
                   onMove={(direction) => void reorder('line', line.id, direction)}
-                  onOpenPointers={() => void openPointers(line)}
+                  onOpenPointers={(button) => {
+                    pointerTriggerRef.current = button
+                    void openPointers(line)
+                  }}
                   onRemove={() =>
                     withFailure(async () => {
                       const { freshLines } = await reloadStructure({ lines: true, diagnoses: false })
@@ -534,6 +538,10 @@ export function ClaimStructure({
               setPointerLine(null)
               setPointerBaseline(null)
             }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            pointerTriggerRef.current?.focus()
           }}
         >
           <p className="text-sm text-slate-600">Choose the active claim diagnosis IDs for this line. Saving replaces the complete link set.</p>

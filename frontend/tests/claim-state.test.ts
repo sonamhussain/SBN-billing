@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   claimCreationAllowed,
-  pricingBusyForClaim,
   pricingRunData,
   readOnlyPricingHistoryAllowed,
   receiptConflict,
@@ -25,7 +24,7 @@ const run = {
 
 test('403 access denial hides a created run total', () => {
   assert.equal(pricingRunData(true, { status: 403 }, undefined, run.id, run, (error) =>
-    typeof error === 'object' && error !== null && 'status' in error && error.status === 403), undefined)
+    typeof error === 'object' && error !== null && 'status' in error && error.status === 403, false), undefined)
 })
 
 test('context integrity conflict disables claim creation', () => {
@@ -39,6 +38,7 @@ test('context integrity conflict disables claim creation', () => {
     contextIntegrityValid: false,
     handoffFetching: false,
     writesBlocked: true,
+    blocked: false,
   }), false)
 })
 
@@ -64,6 +64,3 @@ test('failed line loading blocks pricing and further edits', () => {
   }), true)
 })
 
-test('stale busy state from another claim does not disable the reopened claim', () => {
-  assert.equal(pricingBusyForClaim({ claimId: 'old-claim', busy: true }, 'reopened-claim'), false)
-})

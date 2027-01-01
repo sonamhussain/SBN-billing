@@ -37,6 +37,7 @@ export function PricingHistory({
   const runs = usePricingRuns(organizationId, claimId, readable)
   const [selectedRunId, setSelectedRunId] = useState('')
   const [createdRun, setCreatedRun] = useState<PricingRun | null>(null)
+  const [allowCreateAgain, setAllowCreateAgain] = useState(false)
   const selected = usePricingRun(organizationId, claimId, selectedRunId, readable)
   const create = useCreatePricingRun(organizationId, claimId)
   const pendingMutations = useIsMutating({
@@ -71,8 +72,14 @@ export function PricingHistory({
           <Button
             type="button"
             disabled={!structureWritable || writesBlocked || pricingPending || create.isError || runs.isFetching ||
+              (!readable && create.isSuccess && !allowCreateAgain) ||
               (readable && (runs.isError || selected.isError || selected.isFetching))}
             onClick={() => {
+              if (!readable && create.isSuccess && !allowCreateAgain) {
+                create.reset()
+                setAllowCreateAgain(true)
+                return
+              }
               create.mutate(undefined, {
                 onSuccess: (result) => {
                   setSelectedRunId(result.id)
@@ -86,11 +93,14 @@ export function PricingHistory({
               })
             }}
           >
-            {pricingPending ? 'Running pricing…' : 'Run pricing'}
+            {pricingPending ? 'Running pricing…' : !readable && create.isSuccess && !allowCreateAgain ? 'Run again' : 'Run pricing'}
           </Button>
         )}
       </div>
       {!readable && <p className="text-sm text-slate-600">Pricing history is not available to you.</p>}
+      {!readable && create.isSuccess && createdRun && (
+        <Alert>Pricing run {createdRun.id} was saved successfully. Its result is available to users with pricing history access.</Alert>
+      )}
       {readable && runs.isPending && <Skeleton className="h-12 w-full" />}
       {runs.isError && (
         <div className="space-y-2">
