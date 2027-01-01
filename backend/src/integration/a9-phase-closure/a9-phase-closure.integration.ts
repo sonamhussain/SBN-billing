@@ -37,6 +37,8 @@ import { assembleCheckpoint, boundSignalsOf, readEveryPage, scopeOfAttempt, snap
 import { PINNED_MANIFEST_SHA256 as REMIT_MANIFEST_IN_CODE, fixtureRegistry } from '../../modules/claims-exchange-remittance/remittance.fixture.ts'
 import { readFrozenIdentity } from '../../modules/claims-exchange-remittance/remittance.owner-readers.ts'
 import { parseFixture } from '../../modules/claims-exchange-remittance/remittance.parser.ts'
+import { getExceptionIntakesOf } from '../../modules/exception-intake/exception-intake.service.ts'
+import { getRevenueSourceEvidenceOf } from '../../modules/revenue-evidence/revenue-evidence.service.ts'
 import { disconnectRemittanceWriter, findEnvelopeById, remittanceWriter } from '../../modules/claims-exchange-remittance/remittance.repository.ts'
 import { getRemittanceEvidence, listRemittanceEvidence, stageSyntheticRemittance } from '../../modules/claims-exchange-remittance/remittance.service.ts'
 import {
@@ -203,6 +205,12 @@ const HISTORY_ENTITY: Record<string, string> = {
   exception_resolution_events: 'EXCEPTION_RESOLUTION_EVENT',
   exception_closure_events: 'EXCEPTION_CLOSURE_EVENT',
 }
+// S14: the whole answer of the two accepted owner readers, field by field. They refer to a source and to an exception; none
+// of these fields is an amount, a payment, a payer decision or an instruction.
+const REVENUE_FIELDS = ['revenueSourceEvidenceId', 'claimSubmissionId', 'sourceKind', 'sourceReference', 'sourceVersion', 'sourceDigestSha256', 'receivedAt', 'recordedByUserId']
+const INTAKE_FIELDS = [
+  'exceptionIntakeId', 'contractVersion', 'organizationId', 'claimId', 'sourceKind', 'sourceRecordId', 'sourceContractVersion', 'sourceFingerprintSha256', 'exceptionReasonCode', 'basisCode', 'basisRecordId', 'identityKey', 'recordedByUserId', 'recordedAt',
+]
 // Every row of `before` that is no longer there under its identity with the same fingerprint. A new row is not a change.
 const lostRows = (before: Record<string, Map<string, string>>, after: Record<string, Map<string, string>>) =>
   Object.entries(before).flatMap(([table, rows]) => {
@@ -2179,6 +2187,14 @@ async function main() {
     if (!r.ok) throw new Error(`the owner reader of ${what} refused: ${JSON.stringify(r).slice(0, 200)}`)
     return r.value
   }
+  // S14: what A7.1 and A8.1 themselves say of one Claim and its submission, on the caller's snapshot.
+  const a7a8Of = async (ids: { claimId: string; submissionId: string }, tx: Parameters<typeof getExceptionIntakesOf>[1]) => ({
+    revenue: ownerRead('A7.1', await getRevenueSourceEvidenceOf(ids.submissionId, tx)), exceptions: ownerRead('A8.1', await getExceptionIntakesOf(ids.claimId, tx)),
+  })
+  const readOnlyOf = async (tx: Parameters<typeof getExceptionIntakesOf>[1]) => (await tx.$queryRawUnsafe<{ ro: string }[]>("SELECT current_setting('transaction_read_only') AS ro"))[0].ro
+  const a7a8Journal = async (groups: string[]) => (await prisma.$queryRawUnsafe<{ n: number }[]>('SELECT count(*)::int AS n FROM audit_events WHERE entity_type = ANY($1::text[]) AND occurred_at >= $2::timestamptz', groups, runStartedAt))[0].n
+  const A7_ENTITIES = A7_TABLES.flatMap((t) => HISTORY_ENTITY[t] ?? [])
+  const A8_ENTITIES = Object.entries(HISTORY_ENTITY).filter(([t]) => !A7_TABLES.includes(t)).map(([, entity]) => entity)
   // The whole chain of one attempt, each step through its owner's own reader on the same snapshot; no table of an owner is
   // joined here.
   const chainOf = (a: Fixture, caseId: string, envelopeId: string) =>
@@ -2186,6 +2202,9 @@ async function main() {
       freeze: ownerRead('A6.7', await readFrozenIdentity(a.submissionId, tx)), lifecycle: ownerRead('A6.8', await getCurrentLifecycle(a.submissionId, tx)), lineage: ownerRead('A6.9', await getCorrectionChain(a.claimId, tx)),
       intent: ownerRead('A9.5', await getOutboxIntentOf(a.intentId, tx)), attempt: ownerRead('A9.6', await getTransportAttemptOf(a.attemptId, tx)), signals: ownerRead('A9.7', await listInboundSignalsForAttemptOf(a.attemptId, tx, { limit: 100 })),
       case: ownerRead('A9.8', await getReconciliationCaseOf(caseId, tx)), remittance: await findEnvelopeById(envelopeId, tx),
+      ...(await a7a8Of(a, tx)), readOnly: await readOnlyOf(tx),
+      // The same two readers asked for what is not this submission or Claim: an empty list is an answer about an existing one.
+      strangers: [await getRevenueSourceEvidenceOf(a.claimId, tx), await getRevenueSourceEvidenceOf(randomUUID(), tx), await getExceptionIntakesOf(a.submissionId, tx), await getExceptionIntakesOf(randomUUID(), tx)].map((answer) => (answer.ok ? 'ANSWERED' : answer.code)),
     }), { timeoutMs: 60_000 })
   const chain = await chainOf(AG, agCase.caseId, G.envelopeId)
   const identity = { organizationId: org, facilityId: FS.id, claimId: AG.claimId, submissionId: AG.submissionId }
@@ -2278,18 +2297,35 @@ async function main() {
     return { tables, changed: tables.filter((t) => now[t] !== startDigest[t]) }
   }
   const a7History = await historyOf('A7')
+  // S14, the read-through: AG's own submission and Claim, read by A7.1 and A8.1 in the snapshot of the whole chain above. The
+  // reference A9.9 offers stays a reference: no A7 record was made of it.
+  const handoff77 = remit72?.interpretations[0]?.handoffReference ?? ''
+  const [registered77] = await prisma.$queryRawUnsafe<{ n: number }[]>('SELECT count(*)::int AS n FROM revenue_source_evidence WHERE source_reference = $1 OR claim_submission_id = $2::uuid', handoff77, AG.submissionId)
+  const cond77 = {
+    'read in the one read-only snapshot': chain.readOnly === 'on' && holds(chain.freeze),
+    "A7.1's own answer for AG's submission": same(Object.keys(chain.revenue), ['items']) && same(chain.revenue.items, []),
+    'another identity is not found': same(chain.strangers.slice(0, 2), ['NOT_FOUND', 'NOT_FOUND']),
+    'the A9.9 reference is offered, not registered': handoff77.startsWith('SYNREM.') && registered77.n === 0,
+    'no A7 action journaled in this run': (await a7a8Journal(A7_ENTITIES)) === 0,
+  }
   check(
     'T077',
     'A7.1–A7.10 existing source/case history not written by phase suite',
-    sameSet(a7History.tables, A7_TABLES) && a7History.changed.length === 0,
-    `the ${a7History.tables.length} A7 tables (${a7History.tables.join(', ')}) hold exactly the rows they held before this suite's first fixture${a7History.changed.length ? ` — CHANGED: ${a7History.changed.join(', ')}` : ''}: no scenario of this phase registered, classified, gated or closed anything there`,
+    sameSet(a7History.tables, A7_TABLES) && a7History.changed.length === 0 && notMet(cond77).length === 0,
+    `the ${a7History.tables.length} A7 tables (${a7History.tables.join(', ')}) hold exactly the rows they held before this suite's first fixture${a7History.changed.length ? ` — CHANGED: ${a7History.changed.join(', ')}` : ''}: no scenario of this phase registered, classified, gated or closed anything there. S14: in the read-only snapshot of AG's whole chain, A7.1's own reader answers for submission ${AG.submissionId.slice(0, 8)}… with no registration, and NOT_FOUND for any other identity; the A9.9 reference ${handoff77.slice(0, 15)}… is only offered, and no A7 action was journaled${notMetText(notMet(cond77))}`,
   )
   const a8History = await historyOf('A8')
+  const cond78 = {
+    'read in the one read-only snapshot': chain.readOnly === 'on' && holds(chain.freeze),
+    "A8.1's own answer for AG's Claim": same(Object.keys(chain.exceptions), ['items']) && same(chain.exceptions.items, []),
+    'another identity is not found': same(chain.strangers.slice(2), ['NOT_FOUND', 'NOT_FOUND']),
+    'no A8 action journaled in this run': (await a7a8Journal(A8_ENTITIES)) === 0,
+  }
   check(
     'T078',
     'A8.1–A8.10 existing exception history not written by phase suite',
-    a8History.tables.length > 0 && a8History.changed.length === 0,
-    `the ${a8History.tables.length} A8 tables hold exactly the rows they held before this suite's first fixture${a8History.changed.length ? ` — CHANGED: ${a8History.changed.join(', ')}` : ''}: no exception was taken in, triaged, resolved or closed by a scenario of this phase`,
+    a8History.tables.length > 0 && a8History.changed.length === 0 && notMet(cond78).length === 0,
+    `the ${a8History.tables.length} A8 tables hold exactly the rows they held before this suite's first fixture${a8History.changed.length ? ` — CHANGED: ${a8History.changed.join(', ')}` : ''}: no exception was taken in, triaged, resolved or closed by a scenario of this phase. S14: in the same snapshot A8.1's own reader answers for Claim ${AG.claimId.slice(0, 8)}… with no exception, and NOT_FOUND for any other identity; no A8 action was journaled. T120 reads a recorded history through both readers${notMetText(notMet(cond78))}`,
   )
   // Every table that is not an A9 table or the journal: receipts and amounts may change none of them.
   const outside79 = preservedTables.filter((t) => !t.startsWith('claims_exchange_') && !['audit_events', 'session', 'user', 'account'].includes(t))
@@ -2310,7 +2346,7 @@ async function main() {
   )
   const avCase = mixed54.AV.body
   const snapshot80 = await withReadSnapshot(undefined, async (tx) => {
-    const read = async () => ({ intent: ownerRead('A9.5', await getOutboxIntentOf(AV.intentId, tx)), attempt: ownerRead('A9.6', await getTransportAttemptOf(AV.attemptId, tx)), signals: ownerRead('A9.7', await listInboundSignalsForAttemptOf(AV.attemptId, tx)), case: ownerRead('A9.8', await getReconciliationCaseOf(avCase.caseId, tx)) })
+    const read = async () => ({ intent: ownerRead('A9.5', await getOutboxIntentOf(AV.intentId, tx)), attempt: ownerRead('A9.6', await getTransportAttemptOf(AV.attemptId, tx)), signals: ownerRead('A9.7', await listInboundSignalsForAttemptOf(AV.attemptId, tx)), case: ownerRead('A9.8', await getReconciliationCaseOf(avCase.caseId, tx)), ...(await a7a8Of(AV, tx)) })
     const first = await read()
     // Committed on other connections while this snapshot is open: one more signal, then a snapshot event on the case.
     await bound('S01-RECEIPT', AV)
@@ -2324,7 +2360,7 @@ async function main() {
     'T080',
     'One read-only snapshot prevents mixed-timing owner conclusions',
     snapshot80.readOnly === 'on' && snapshot80.recorded.status === 201 && stable(snapshot80.second) === stable(snapshot80.first) && snapshot80.first.signals.items.length === 2 && snapshot80.second.case.evidenceChanged === false && snapshot80.second.case.lastSequence === 1 && fresh80.signals.body?.items?.length === 3 && fresh80.case.body?.lastSequence === 2,
-    `while one read-only snapshot was open, a third signal and a case event for AV were committed elsewhere; the four owners read inside it a second time gave exactly the first answers (${snapshot80.second.signals.items.length} signals, case at event ${snapshot80.second.case.lastSequence}), and a fresh read gives ${fresh80.signals.body?.items?.length} and ${fresh80.case.body?.lastSequence}: no conclusion mixes the two moments`,
+    `while one read-only snapshot was open, a third signal and a case event for AV were committed elsewhere; the six owners (A9.5 to A9.8, A7.1 and A8.1) read inside it a second time gave exactly the first answers (${snapshot80.second.signals.items.length} signals, case at event ${snapshot80.second.case.lastSequence}), and a fresh read gives ${fresh80.signals.body?.items?.length} and ${fresh80.case.body?.lastSequence}: no conclusion mixes the two moments`,
   )
 
   // ---------------------------------------------------------------- 09: database integrity and authorization (T081–T090)
@@ -3091,9 +3127,11 @@ async function main() {
     }
     return unaccounted
   }
+  let historyRefs: { a7: { claimId: string; submissionId: string; id: string; reference: string }; a8: { claimId: string; submissionId: string; id: string } } | null = null
   const recordHistory = async () => {
     const c7 = await claimThrough('A7 history', HOME, FS)
-    const source = must('A7.1 source', await post(`/api/claim-submissions/${c7.submissionId}/revenue-source-evidence`, { sourceKind: 'INTERNAL_SYNTHETIC', sourceReference: `SYN-${runToken}-HISTORY`.toUpperCase() })).revenueSourceEvidenceId
+    const reference = `SYN-${runToken}-HISTORY`.toUpperCase()
+    const source = must('A7.1 source', await post(`/api/claim-submissions/${c7.submissionId}/revenue-source-evidence`, { sourceKind: 'INTERNAL_SYNTHETIC', sourceReference: reference })).revenueSourceEvidenceId
     const classification = must('A7.2 classification', await post(`/api/revenue-source-evidence/${source}/classifications`, {})).classificationId
     must('A7.3 readiness', await post(`/api/revenue-evidence-classifications/${classification}/adjudication-readiness`, {}))
     const evidenceCase = must('A7.4 case', await post(`/api/claim-submissions/${c7.submissionId}/revenue-evidence-cases`, {})).caseId
@@ -3122,6 +3160,30 @@ async function main() {
     const request = await step('resolution-events', 'resolutionEventId', { eventCode: 'REQUEST_INTERNAL_RESOLUTION', verificationEventId: verification, reasonCode: 'VERIFIED_INTERNAL_WORK' }, assignee.who)
     const resolved = await step('resolution-events', 'resolutionEventId', { eventCode: 'DECIDE_INTERNAL_RESOLUTION', requestEventId: request, decisionCode: 'CONFIRM_INTERNAL_RESOLUTION' }, decider.who)
     await step('closure-events', 'closureEventId', { eventCode: 'CONFIRM_INTERNAL_CLOSURE', resolutionDecisionEventId: resolved, closureReasonCode: 'TERMINAL_FOLLOWUP_REVIEWED', basisReferenceKind: 'ESCALATION_RETURN', basisReferenceId: returned }, confirmer.who)
+    historyRefs = { a7: { claimId: c7.claimId, submissionId: c7.submissionId, id: source, reference }, a8: { claimId: c8.claimId, submissionId: c8.submissionId, id: intake.exceptionIntakeId } }
+  }
+  // S14 on a history that exists: both owner readers, for both Claims and their submissions, in one read-only snapshot with the
+  // A6.7 freeze each belongs to. What is wrong with the answers is returned by name.
+  const readThrough = async () => {
+    const refs = historyRefs
+    if (refs === null) return { problems: ['no recorded history to read'], answer: '' }
+    const of = async (ids: { claimId: string; submissionId: string }, tx: Parameters<typeof getExceptionIntakesOf>[1]) => ({ freeze: ownerRead('A6.7', await readFrozenIdentity(ids.submissionId, tx)), ...(await a7a8Of(ids, tx)) })
+    const journalBefore = await a7a8Journal([...A7_ENTITIES, ...A8_ENTITIES])
+    const before = await historyRows()
+    const read = await withReadSnapshot(undefined, async (tx) => ({ a7: await of(refs.a7, tx), a8: await of(refs.a8, tx), readOnly: await readOnlyOf(tx) }), { timeoutMs: 60_000 }).catch((error: unknown) => (error instanceof Error ? error.message.slice(0, 200) : 'unknown error'))
+    if (typeof read === 'string') return { problems: [read], answer: '' }
+    const after = await historyRows()
+    const [source, intake] = [read.a7.revenue.items[0], read.a8.exceptions.items[0]]
+    const conditions = {
+      'one read-only snapshot': read.readOnly === 'on',
+      'each freeze names its Claim': read.a7.freeze.claimId === refs.a7.claimId && read.a7.freeze.submissionId === refs.a7.submissionId && read.a8.freeze.claimId === refs.a8.claimId && read.a8.freeze.submissionId === refs.a8.submissionId,
+      'A7.1 identity': read.a7.revenue.items.length === 1 && source.revenueSourceEvidenceId === refs.a7.id && source.claimSubmissionId === refs.a7.submissionId && source.sourceKind === 'INTERNAL_SYNTHETIC' && source.sourceReference === refs.a7.reference,
+      'A8.1 identity': read.a8.exceptions.items.length === 1 && intake.exceptionIntakeId === refs.a8.id && intake.claimId === refs.a8.claimId && intake.organizationId === read.a8.freeze.organizationId && intake.sourceRecordId === refs.a8.claimId,
+      'neither history shows under the other Claim': read.a7.exceptions.items.length === 0 && read.a8.revenue.items.length === 0,
+      'references only': read.a7.revenue.items.every((i) => sameSet(Object.keys(i), REVENUE_FIELDS)) && read.a8.exceptions.items.every((i) => sameSet(Object.keys(i), INTAKE_FIELDS)),
+      'reading changed no row and journaled no action': lostRows(before, after).length === 0 && historyTables120.every((t) => after[t].size === before[t].size) && (await a7a8Journal([...A7_ENTITIES, ...A8_ENTITIES])) === journalBefore,
+    }
+    return { problems: notMet(conditions), answer: stable({ a7: read.a7, a8: read.a8 }) }
   }
   const historyStart = await historyRows()
   const historyClock = await databaseClock()
@@ -3134,6 +3196,7 @@ async function main() {
     },
   )
   const historyBefore = await historyRows()
+  const readBefore = await readThrough()
   const seedUnaccounted = await accountFor(historyStart, historyBefore, historyClock)
   const emptyHistory = historyTables120.filter((t) => historyBefore[t].size === 0)
   progress(historyProblem || emptyHistory.length ? `A7/A8 history before the chain INCOMPLETE: ${historyProblem || `no row in ${emptyHistory.join(', ')}`}` : `A7/A8 history before the chain: a row in each of ${historyTables120.length} tables`)
@@ -3146,9 +3209,11 @@ async function main() {
   await apiReady('the checks after the regression chain')
   const historyAfter = await historyRows()
   const historyLost = lostRows(historyBefore, historyAfter)
+  const readAfter = await readThrough()
+  const readProblems = [...new Set([...readBefore.problems, ...readAfter.problems, ...(readBefore.answer === readAfter.answer ? [] : ['another answer after the chain'])])]
   const chainUnaccounted = await accountFor(historyBefore, historyAfter, chainClock)
   const historyCount = (rows: HistoryRows) => Object.values(rows).reduce((n, list) => n + list.size, 0)
-  const historyKept = historyProblem === '' && historyTables120.length === 14 && emptyHistory.length === 0 && historyLost.length === 0 && seedUnaccounted.length === 0 && chainUnaccounted.length === 0
+  const historyKept = historyProblem === '' && historyTables120.length === 14 && emptyHistory.length === 0 && historyLost.length === 0 && seedUnaccounted.length === 0 && chainUnaccounted.length === 0 && readProblems.length === 0
   // Every row identity and fingerprint, immediately before and after the chain, in an evidence file of its own (T128).
   const historyLog = `a910-history-rows-${runId}.log`
   const historyRecord = [
@@ -3162,8 +3227,8 @@ async function main() {
   ].join('\n')
   writeFileSync(historyLog, historyRecord)
   const historyText = historyKept
-    ? `all ${historyCount(historyBefore)} rows the ${historyTables120.length} A7 and A8 tables held before the chain are there after it, each by its identity and SHA-256 (per table ${historyTables120.map((t) => historyBefore[t].size).join('/')}); the ${historyCount(historyAfter) - historyCount(historyBefore)} new rows of the nested suites are counted apart, each with the journal entry of its own owner; backend/${historyLog} lists them all`
-    : `A7/A8 HISTORY NOT PROVED KEPT: ${[historyProblem, emptyHistory.length ? `no row before the chain in ${emptyHistory.join(', ')}` : '', historyLost.length ? `rows lost or changed: ${historyLost.join(', ')}` : '', seedUnaccounted.length ? `rows of this suite without their owner's journal entry: ${seedUnaccounted.join(', ')}` : '', chainUnaccounted.length ? `new rows without their owner's journal entry: ${chainUnaccounted.join(', ')}` : ''].filter(Boolean).join('; ') || `${historyTables120.length} tables, not 14`}`
+    ? `all ${historyCount(historyBefore)} rows the ${historyTables120.length} A7 and A8 tables held before the chain are there after it, each by its identity and SHA-256 (per table ${historyTables120.map((t) => historyBefore[t].size).join('/')}); the ${historyCount(historyAfter) - historyCount(historyBefore)} new rows of the nested suites are counted apart, each with the journal entry of its own owner; backend/${historyLog} lists them all. S14: A7.1's and A8.1's own readers, in one read-only snapshot with the A6.7 freezes, gave the recorded source and exception under exactly their own submission and Claim, as references without an amount or a payment, and the same answers after the chain; reading changed no row and journaled no action`
+    : `A7/A8 HISTORY NOT PROVED KEPT: ${[historyProblem, emptyHistory.length ? `no row before the chain in ${emptyHistory.join(', ')}` : '', historyLost.length ? `rows lost or changed: ${historyLost.join(', ')}` : '', seedUnaccounted.length ? `rows of this suite without their owner's journal entry: ${seedUnaccounted.join(', ')}` : '', chainUnaccounted.length ? `new rows without their owner's journal entry: ${chainUnaccounted.join(', ')}` : '', readProblems.length ? `S14 read-through: ${readProblems.join(', ')}` : ''].filter(Boolean).join('; ') || `${historyTables120.length} tables, not 14`}`
   if (!historyKept) progress(historyText)
   const abortedText = /RUN ABORTED|uncaught error|INVALID RUN/
   for (const text of a99Chain.output.split(/\r?\n/).filter((l) => /^\[A9\.9\] T\d{3} .* \.{3,} FAIL/.test(l) || (l.startsWith('[A9.9] ') && abortedText.test(l)))) progress(`nested: ${text.slice(0, 300)}`)
