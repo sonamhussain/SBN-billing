@@ -6,8 +6,8 @@ import type { EncounterDiagnosis } from './encounter-diagnosis.types.ts'
 
 type DiagnosisList = { items: EncounterDiagnosis[] }
 
-export function listEncounterDiagnoses(encounterId: string) {
-  return apiRequest<DiagnosisList>(`/api/encounters/${encounterId}/diagnoses`)
+export function listEncounterDiagnoses(encounterId: string, signal?: AbortSignal) {
+  return apiRequest<DiagnosisList>(`/api/encounters/${encounterId}/diagnoses`, { signal })
 }
 
 export function addEncounterDiagnosis(encounterId: string, diagnosisCodeId: string) {

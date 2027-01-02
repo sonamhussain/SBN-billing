@@ -23,7 +23,7 @@ export type ReadinessAssessmentDetail = ReadinessAssessment & {
 
 // The exact pre-claim handoff for a READY_FOR_REVIEW assessment: references and counts only. There is no
 // claim, claim line, price, approver, payload or transmission in it.
-export type PreClaimA6Handoff = {
+export type PreClaimA6HandoffV1 = {
   schemaVersion: 'PreClaimA6HandoffV1'
   readinessAssessmentId: string
   readinessPolicyVersion: string
@@ -34,3 +34,28 @@ export type PreClaimA6Handoff = {
   findingRefs: { id: string; sequence: number; layer: string; outcome: string; findingCode: string }[]
   exactReferences: Record<string, string[]>
 }
+
+export type HandoffCodingReceiptsV2 = {
+  manifestId: string
+  manifestSha256: string
+  receiptCount: number
+  receipts: {
+    receiptId: string
+    subjectKind: string
+    targetId: string
+    findingId: string
+    decisionCode: string
+    codeSystemDatasetId: string | null
+    referenceDatasetVersionId: string | null
+    membershipId: string | null
+  }[]
+}
+
+export type PreClaimA6HandoffV2 = Omit<PreClaimA6HandoffV1, 'schemaVersion' | 'readinessPolicyVersion' | 'validationRun'> & {
+  schemaVersion: 'PreClaimA6HandoffV2'
+  readinessPolicyVersion: 'A5-READY-2'
+  validationRun: Omit<PreClaimA6HandoffV1['validationRun'], 'validatorVersion'> & { validatorVersion: 'A5-VAL-2' }
+  codingReceipts: HandoffCodingReceiptsV2
+}
+
+export type PreClaimA6Handoff = PreClaimA6HandoffV1 | PreClaimA6HandoffV2

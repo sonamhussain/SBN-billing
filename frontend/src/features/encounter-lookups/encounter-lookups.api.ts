@@ -26,21 +26,21 @@ export type ClinicianFacilityAssignment = {
   effectiveTo: string | null
 }
 
-async function items<T>(path: string) {
-  return (await apiRequest<{ items: T[] }>(path)).items
+async function items<T>(path: string, signal?: AbortSignal) {
+  return (await apiRequest<{ items: T[] }>(path, { signal })).items
 }
 
-export const listClinicians = (organizationId: string) => items<ClinicianOption>(`/api/organizations/${organizationId}/clinicians`)
-export const listServices = (organizationId: string) => items<ServiceOption>(`/api/organizations/${organizationId}/services`)
-export const listProcedureCodes = (organizationId: string) =>
-  items<ProcedureCodeOption>(`/api/organizations/${organizationId}/procedure-codes`)
-export const listDiagnosisCodes = (organizationId: string) =>
-  items<DiagnosisCodeOption>(`/api/organizations/${organizationId}/diagnosis-codes`)
-export const listFacilityAssignments = (clinicianId: string) =>
-  items<ClinicianFacilityAssignment>(`/api/clinicians/${clinicianId}/facility-assignments`)
+export const listClinicians = (organizationId: string, signal?: AbortSignal) => items<ClinicianOption>(`/api/organizations/${organizationId}/clinicians`, signal)
+export const listServices = (organizationId: string, signal?: AbortSignal) => items<ServiceOption>(`/api/organizations/${organizationId}/services`, signal)
+export const listProcedureCodes = (organizationId: string, signal?: AbortSignal) =>
+  items<ProcedureCodeOption>(`/api/organizations/${organizationId}/procedure-codes`, signal)
+export const listDiagnosisCodes = (organizationId: string, signal?: AbortSignal) =>
+  items<DiagnosisCodeOption>(`/api/organizations/${organizationId}/diagnosis-codes`, signal)
+export const listFacilityAssignments = (clinicianId: string, signal?: AbortSignal) =>
+  items<ClinicianFacilityAssignment>(`/api/clinicians/${clinicianId}/facility-assignments`, signal)
 
-export const getClinician = (id: string) => apiRequest<ClinicianOption>(`/api/clinicians/${id}`)
-export const getFacility = (id: string) => apiRequest<FacilityLabel>(`/api/facilities/${id}`)
-export const getService = (id: string) => apiRequest<ServiceOption>(`/api/services/${id}`)
-export const getProcedureCode = (id: string) => apiRequest<ProcedureCodeOption>(`/api/procedure-codes/${id}`)
-export const getDiagnosisCode = (id: string) => apiRequest<DiagnosisCodeOption>(`/api/diagnosis-codes/${id}`)
+export const getClinician = (id: string, signal?: AbortSignal) => apiRequest<ClinicianOption>(`/api/clinicians/${id}`, { signal })
+export const getFacility = (id: string, signal?: AbortSignal) => apiRequest<FacilityLabel>(`/api/facilities/${id}`, { signal })
+export const getService = (id: string, signal?: AbortSignal) => apiRequest<ServiceOption>(`/api/services/${id}`, { signal })
+export const getProcedureCode = (id: string, signal?: AbortSignal) => apiRequest<ProcedureCodeOption>(`/api/procedure-codes/${id}`, { signal })
+export const getDiagnosisCode = (id: string, signal?: AbortSignal) => apiRequest<DiagnosisCodeOption>(`/api/diagnosis-codes/${id}`, { signal })

@@ -16,7 +16,14 @@ export function A6HandoffSummary({ assessmentId }: { assessmentId: string }) {
 
   const data = handoff.data
   const summary = data.findingSummary
-  const references = Object.entries(data.exactReferences)
+  const references = data.exactReferences && typeof data.exactReferences === 'object' ? Object.entries(data.exactReferences) : []
+  const receiptSummaryValid =
+    data.schemaVersion === 'PreClaimA6HandoffV2' &&
+    data.codingReceipts !== null &&
+    typeof data.codingReceipts === 'object' &&
+    Array.isArray(data.codingReceipts.receipts) &&
+    Number.isInteger(data.codingReceipts.receiptCount) &&
+    data.codingReceipts.receiptCount === data.codingReceipts.receipts.length
 
   return (
     <div className="space-y-2 rounded-md border border-slate-200 bg-white p-3 text-sm">
@@ -28,6 +35,13 @@ export function A6HandoffSummary({ assessmentId }: { assessmentId: string }) {
       <p className="text-slate-700">
         Findings {summary.total}: pass {summary.pass} · warning {summary.warning} · restrict {summary.restrict} · fail {summary.fail}
       </p>
+      {data.schemaVersion === 'PreClaimA6HandoffV1' ? (
+        <p className="text-xs text-slate-600">Legacy record · coding provenance is not verified.</p>
+      ) : receiptSummaryValid && data.schemaVersion === 'PreClaimA6HandoffV2' ? (
+        <p className="text-xs text-slate-600">Coding receipts: {data.codingReceipts.receiptCount}</p>
+      ) : (
+        <p role="alert" className="text-xs text-red-700">Coding receipt evidence is missing or inconsistent.</p>
+      )}
       <details className="text-xs text-slate-600">
         <summary className="cursor-pointer text-[var(--sbn-accent)]">Exact references</summary>
         <dl className="mt-2 space-y-1">

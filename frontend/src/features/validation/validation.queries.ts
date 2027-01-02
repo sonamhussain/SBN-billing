@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useOrganization } from '../../shared/organization/useOrganization.ts'
 import { readinessKeys } from '../readiness/readiness.queries.ts'
 import { executeValidation, listRunFindings, listValidationRuns } from './validation.api.ts'
 
@@ -29,12 +30,14 @@ export function useRunFindings(runId: string, enabled: boolean) {
 // it never records readiness itself.
 export function useExecuteValidation(encounterId: string) {
   const client = useQueryClient()
+  const { organizationId } = useOrganization()
   return useMutation({
     mutationFn: () => executeValidation(encounterId),
     onSuccess: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: validationKeys.byEncounter(encounterId) }),
         client.invalidateQueries({ queryKey: readinessKeys.byEncounter(encounterId) }),
+        client.invalidateQueries({ queryKey: readinessKeys.handoffs(organizationId) }),
       ]),
   })
 }

@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useOrganization } from '../../shared/organization/useOrganization.ts'
 import { getA6Handoff, getReadinessAssessment, listEncounterReadiness, recordReadiness } from './readiness.api.ts'
 
 export const readinessKeys = {
   byEncounter: (encounterId: string) => ['readiness-assessments', encounterId] as const,
   detail: (assessmentId: string) => ['readiness-assessment', assessmentId] as const,
-  handoff: (assessmentId: string) => ['a6-handoff', assessmentId] as const,
+  handoffs: (organizationId: string) => ['a6-handoff', organizationId] as const,
+  handoff: (organizationId: string, assessmentId: string) => ['a6-handoff', organizationId, assessmentId] as const,
 }
 
 export function useEncounterReadiness(encounterId: string, enabled: boolean) {
@@ -28,10 +30,11 @@ export function useReadinessDetail(assessmentId: string, enabled: boolean) {
 // The handoff is re-read each time it is opened: a newer validation run makes the backend refuse an older
 // READY assessment, and that refusal must be shown rather than an earlier cached answer.
 export function useA6Handoff(assessmentId: string, enabled: boolean) {
+  const { organizationId } = useOrganization()
   return useQuery({
-    queryKey: readinessKeys.handoff(assessmentId),
-    queryFn: () => getA6Handoff(assessmentId),
-    enabled: enabled && assessmentId !== '',
+    queryKey: readinessKeys.handoff(organizationId, assessmentId),
+    queryFn: ({ signal }) => getA6Handoff(assessmentId, signal),
+    enabled: enabled && organizationId !== '' && assessmentId !== '',
     retry: false,
     staleTime: 0,
     gcTime: 0,

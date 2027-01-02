@@ -70,7 +70,15 @@ function RunPanel({
   )
 }
 
-export function ValidationSection({ encounterId, blocked }: { encounterId: string; blocked: boolean }) {
+export function ValidationSection({
+  encounterId,
+  blocked,
+  onValidationSuccess,
+}: {
+  encounterId: string
+  blocked: boolean
+  onValidationSuccess: () => void
+}) {
   const { can } = usePermission()
   const runs = useValidationRuns(encounterId, can('validationRun.read'))
   const readiness = useEncounterReadiness(encounterId, can('preClaimReadiness.read'))
@@ -81,6 +89,7 @@ export function ValidationSection({ encounterId, blocked }: { encounterId: strin
     try {
       const result = await execute.mutateAsync()
       setOpenRunId(result.validationRunId)
+      onValidationSuccess()
     } catch {
       // Shown below from the mutation state; no run was recorded.
     }
