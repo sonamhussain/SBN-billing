@@ -33,10 +33,10 @@ const run = {
   }],
 }
 
-function wrapper(client: QueryClient) {
+function wrapper(client: QueryClient, permissions = ['claimPricing.read', 'claimPricing.create']) {
   return ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={client}>
-      <PermissionProvider permissions={['claimPricing.read', 'claimPricing.create']}>{children}</PermissionProvider>
+      <PermissionProvider permissions={permissions}>{children}</PermissionProvider>
     </QueryClientProvider>
   )
 }
@@ -137,4 +137,31 @@ test('choosing a run scrolls to its details, and choosing it again scrolls again
   } finally {
     Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
   }
+})
+
+test('without history access, every further pricing run needs its own Run again step', async () => {
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    requests.push(method)
+    if (String(input).includes('/pricing-runs') && method === 'POST') return response({ ...run, id: `run-${requests.length}` }, 201)
+    throw new Error(`unexpected request ${method} ${String(input)}`)
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  const user = userEvent.setup()
+  render(
+    <PricingHistory organizationId="org-1" claimId="claim-1" structureWritable writesBlocked={false} onStaleConflict={async () => undefined} />,
+    { wrapper: wrapper(client, ['claimPricing.create']) },
+  )
+  for (const attempt of [1, 2, 3]) {
+    await user.click(await screen.findByRole('button', { name: 'Run pricing' }))
+    await screen.findByText(new RegExp(`Pricing run run-${attempt} was saved successfully`))
+    const again = await screen.findByRole('button', { name: 'Run again' })
+    expect((again as HTMLButtonElement).disabled).toBe(false)
+    expect(requests).toHaveLength(attempt)
+    await user.click(again)
+    await screen.findByRole('button', { name: 'Run pricing' })
+    expect(requests).toHaveLength(attempt)
+  }
+  expect(requests).toEqual(['POST', 'POST', 'POST'])
 })

@@ -37,11 +37,12 @@ export function PricingHistory({
   const runs = usePricingRuns(organizationId, claimId, readable)
   const [selectedRunId, setSelectedRunId] = useState('')
   const [createdRun, setCreatedRun] = useState<PricingRun | null>(null)
-  const [allowCreateAgain, setAllowCreateAgain] = useState(false)
   const selected = usePricingRun(organizationId, claimId, selectedRunId, readable)
   const create = useCreatePricingRun(organizationId, claimId)
   const attempt = usePricingAttempt(organizationId, claimId)
   const pricingPending = create.isPending || attempt.pending
+  // Without the history the biller cannot see the saved run, so the next run takes a deliberate step of its own.
+  const confirmAgain = !readable && create.isSuccess
   const failure = attempt.failure
   const outcomeUnknown = failure !== null && pricingOutcomeUnknown(failure)
   const [historyRefreshed, setHistoryRefreshed] = useState(false)
@@ -93,13 +94,11 @@ export function PricingHistory({
           <Button
             type="button"
             disabled={!structureWritable || writesBlocked || pricingPending || failure !== null || runs.isFetching ||
-              (!readable && create.isSuccess && !allowCreateAgain) ||
               (readable && (runs.isError || selected.isError || selected.isFetching))}
             onClick={() => {
               setHistoryRefreshed(false)
-              if (!readable && create.isSuccess && !allowCreateAgain) {
+              if (confirmAgain) {
                 create.reset()
-                setAllowCreateAgain(true)
                 return
               }
               create.mutate(undefined, {
@@ -114,12 +113,12 @@ export function PricingHistory({
               })
             }}
           >
-            {pricingPending ? 'Running pricing…' : !readable && create.isSuccess && !allowCreateAgain ? 'Run again' : 'Run pricing'}
+            {pricingPending ? 'Running pricing…' : confirmAgain ? 'Run again' : 'Run pricing'}
           </Button>
         )}
       </div>
       {!readable && <p className="text-sm text-slate-600">Pricing history is not available to you.</p>}
-      {!readable && create.isSuccess && createdRun && (
+      {confirmAgain && createdRun && (
         <Alert>Pricing run {createdRun.id} was saved successfully. Its result is available to users with pricing history access.</Alert>
       )}
       {readable && runs.isPending && <Skeleton className="h-12 w-full" />}
