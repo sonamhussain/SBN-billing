@@ -107,7 +107,8 @@
     "test:a9:transport-attempt": "node --env-file=.env src/integration/a9-transport-binding/a9-transport-binding.integration.ts",
     "test:a9:inbound-evidence": "node --env-file=.env src/integration/a9-inbound-evidence/a9-inbound-evidence.integration.ts",
     "test:a9:exchange-reconciliation": "node --env-file=.env src/integration/a9-exchange-reconciliation/a9-exchange-reconciliation.integration.ts",
-    "test:a9:remittance-evidence": "node --env-file=.env src/integration/a9-remittance-evidence/a9-remittance-evidence.integration.ts"
+    "test:a9:remittance-evidence": "node --env-file=.env src/integration/a9-remittance-evidence/a9-remittance-evidence.integration.ts",
+    "test:a9:phase-closure": "node --env-file=.env src/integration/a9-phase-closure/a9-phase-closure.integration.ts"
   },
   "keywords": [],
   "author": "",
